@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TreeDrop — Let your friends fill your tree</title>
+  <meta name="description" content="Create your custom 3D virtual Christmas tree, share your link, and collect wrapped secret gifts from friends and family — locked until December 25." />
+  <meta property="og:title" content="TreeDrop — Leave a secret gift under my tree" />
+  <meta property="og:description" content="Create a custom 3D Christmas tree and collect secret messages that unlock on December 25." />
+  <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#e6e5e0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23e6e5e0'/%3E%3Cpolygon points='32,10 15,34 22,34 12,49 52,49 42,34 49,34' fill='%231f3a2e'/%3E%3Crect x='28' y='49' width='8' height='7' rx='2' fill='%234a3525'/%3E%3Cpolygon points='32,4 35,10 32,15 29,10' fill='%23c99a3b'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- =========================================================
+       FULL-VIEWPORT INTERACTIVE 3D STAGE (Three.js)
+  ========================================================== -->
+  <div id="stage-wrap" class="stage-wrap">
+    <canvas id="scene-canvas" class="scene-canvas" aria-label="Interactive 3D Christmas tree"></canvas>
+    <div id="stage-fallback" class="stage-fallback hidden"></div>
+    <div id="gift-hover-tooltip" class="gift-hover-tooltip hidden" aria-hidden="true"></div>
+  </div>
+
+  <!-- =========================================================
+       MINIMAL FLOATING HEADER (No clutter, no top lights)
+  ========================================================== -->
+  <header class="topbar">
+    <a href="./" id="brand-home" class="brand-wordmark" aria-label="TreeDrop Home">
+      <span id="header-app-name">TreeDrop</span>
+    </a>
+
+    <div class="topbar-right">
+      <button type="button" id="btn-demo-chip" class="demo-chip hidden" data-i18n="demo.chip">
+        Sample tree
+      </button>
+
+      <button type="button" id="btn-open-help" class="icon-btn" aria-label="How it works" title="How it works">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.8c0 1.6-2.4 2.1-2.4 3.4" />
+          <circle cx="12" cy="17" r="0.7" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       OVERLAY 1: LANDING PAGE
+  ========================================================== -->
+  <section id="overlay-landing" class="stage-overlay">
+    <div class="hero-copy">
+      <h1 class="display-title" data-i18n="landing.title">Let your friends fill your tree.</h1>
+      <p class="hero-lede" data-i18n="landing.subtitle">
+        They leave you gifts with a message inside. You open them on December 25.
+      </p>
+    </div>
+
+    <div class="bottom-dock landing-dock">
+      <button type="button" id="btn-go-create" class="btn btn-pine btn-hero">
+        <span data-i18n="landing.createBtn">Create my tree</span>
+      </button>
+
+      <button type="button" id="btn-open-code-modal" class="btn-pill-soft">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="15" r="4" />
+          <path d="M10.85 12.15 19 4" />
+          <path d="M18 5l2 2" />
+          <path d="M15 8l2 2" />
+        </svg>
+        <span data-i18n="landing.codeBtnLead">Already have a tree?</span>
+        <strong data-i18n="landing.codeBtnBold">Enter your code</strong>
+      </button>
+
+      <button type="button" id="btn-open-donate-landing" class="donate-link">
+        <span class="heart-dot" aria-hidden="true">♥</span>
+        <span data-i18n="landing.donateLead">Like TreeDrop?</span>
+        <span class="underline-text" data-i18n="landing.donateBold">Support me with a donation</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       OVERLAY 2: TREE VIEW (/?tree=PUBLIC_CODE)
+  ========================================================== -->
+  <section id="overlay-tree" class="stage-overlay hidden">
+    <!-- Loading / Not Found Pill Overlay -->
+    <div id="tree-loading" class="center-state hidden">
+      <div class="state-sheet">
+        <div class="spinner"></div>
+        <p data-i18n="tree.loading">Loading Christmas tree...</p>
+      </div>
+    </div>
+
+    <div id="tree-not-found" class="center-state hidden">
+      <div class="state-sheet">
+        <h2 class="serif-heading" data-i18n="tree.notFoundTitle">Tree not found</h2>
+        <p class="sheet-sub" data-i18n="tree.notFoundDesc">We couldn't find a tree with that code. Check the link or make a new one.</p>
+        <div class="sheet-actions-row">
+          <button type="button" id="btn-nf-code" class="btn btn-soft" data-i18n="tree.tryAnother">Try another code</button>
+          <button type="button" id="btn-nf-create" class="btn btn-pine" data-i18n="landing.createBtn">Create my tree</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Tree HUD -->
+    <div id="tree-hud-top" class="tree-hud-top hidden">
+      <h1 id="tree-owner-heading" class="display-title tree-title">Tree</h1>
+
+      <div class="tree-status-bar">
+        <button type="button" id="btn-copy-code-pill" class="meta-chip code-chip" title="Copy code">
+          <span id="tree-public-code">---</span>
+        </button>
+
+        <div id="countdown-chip" class="meta-chip countdown-chip" aria-live="polite">
+          <span id="countdown-inline-text">---</span>
+        </div>
+
+        <div id="unlocked-chip" class="meta-chip unlocked-chip hidden">
+          <span id="unlocked-chip-text">Gifts unlocked — tap any gift</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Minimal Action Dock -->
+    <div id="tree-hud-bottom" class="bottom-dock tree-dock hidden">
+      <button type="button" id="btn-leave-gift" class="btn btn-pine btn-hero">
+        <span data-i18n="tree.leaveGiftBtn">Leave a gift</span>
+      </button>
+
+      <div class="tree-quick-bar">
+        <button type="button" id="btn-open-share" class="chip-action">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" />
+            <polyline points="16 6 12 2 8 6" />
+            <line x1="12" y1="2" x2="12" y2="15" />
+          </svg>
+          <span data-i18n="share.btn">Share</span>
+        </button>
+
+        <button type="button" id="btn-open-gifts-list" class="chip-action">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 12 20 22 4 22 4 12" />
+            <rect x="2" y="7" width="20" height="5" rx="1" />
+            <line x1="12" y1="22" x2="12" y2="7" />
+            <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+            <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+          </svg>
+          <span id="tree-gift-count">0 gifts</span>
+        </button>
+
+        <button type="button" id="btn-owner-access" class="chip-action">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="15" r="4" />
+            <path d="M10.85 12.15 19 4" />
+            <path d="M18 5l2 2" />
+            <path d="M15 8l2 2" />
+          </svg>
+          <span id="owner-btn-label" data-i18n="tree.imOwner">I'm the owner</span>
+        </button>
+      </div>
+
+      <div class="tree-footer-links">
+        <button type="button" id="btn-tree-create-own" class="subtle-link" data-i18n="tree.createYourOwn">Create your own tree</button>
+        <span class="dot-sep">&middot;</span>
+        <button type="button" class="subtle-link js-open-donate">
+          <span class="heart-dot" aria-hidden="true">♥</span>
+          <span data-i18n="footer.support">Support TreeDrop</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       DRAWER 1: TREE BUILDER ("Make your tree" — side/bottom drawer)
+  ========================================================== -->
+  <aside id="drawer-builder" class="side-drawer hidden" role="dialog" aria-modal="false" aria-labelledby="builder-drawer-title">
+    <div class="drawer-handle" aria-hidden="true"></div>
+    <div class="drawer-header">
+      <div>
+        <h2 id="builder-drawer-title" class="serif-heading" data-i18n="builder.title">Make your tree</h2>
+        <p class="sheet-sub" data-i18n="builder.subtitle">Choose how it looks. Spin the tree to preview.</p>
+      </div>
+      <button type="button" id="btn-close-builder" class="drawer-close" aria-label="Close">&times;</button>
+    </div>
+
+    <form id="builder-form" class="drawer-form" novalidate>
+      <div class="drawer-body">
+        <div class="field-block">
+          <label for="input-display-name" class="field-label" data-i18n="builder.nameLabel">Your name</label>
+          <input
+            type="text"
+            id="input-display-name"
+            class="studio-input"
+            maxlength="40"
+            autocomplete="name"
+            required
+            data-i18n-placeholder="builder.namePlaceholder"
+            placeholder="Elijah"
+          />
+          <div class="field-hint-row">
+            <span id="builder-name-error" class="field-error hidden"></span>
+            <span id="builder-code-hint" class="code-preview-tag">ELI-2026</span>
+          </div>
+        </div>
+
+        <!-- Tree Glaze Swatches -->
+        <div class="field-block">
+          <div class="field-label-inline">
+            <span class="field-label" data-i18n="builder.treeStyleLabel">Glaze</span>
+            <span id="builder-style-name" class="field-value-label">Classic Pine</span>
+          </div>
+          <div class="glaze-row" id="opt-tree-style" role="radiogroup">
+            <button type="button" class="glaze-dot selected" data-value="classic-pine" role="radio" aria-checked="true" aria-label="Classic Pine" style="--swatch:#1f3a2e"></button>
+            <button type="button" class="glaze-dot" data-value="frosted-white" role="radio" aria-checked="false" aria-label="Frosted White" style="--swatch:#e4e8e6"></button>
+            <button type="button" class="glaze-dot" data-value="emerald" role="radio" aria-checked="false" aria-label="Emerald" style="--swatch:#23664a"></button>
+            <button type="button" class="glaze-dot" data-value="dark-spruce" role="radio" aria-checked="false" aria-label="Dark Spruce" style="--swatch:#22304a"></button>
+          </div>
+        </div>
+
+        <!-- Tree Topper -->
+        <div class="field-block">
+          <div class="field-label-inline">
+            <span class="field-label" data-i18n="builder.topperLabel">Topper</span>
+            <span id="builder-topper-name" class="field-value-label">Gold Star</span>
+          </div>
+          <div class="icon-pills cols-4" id="opt-topper" role="radiogroup">
+            <button type="button" class="icon-pill selected" data-value="gold-star" role="radio" aria-checked="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 3 14.8 9 21 9.6 16.3 13.8 17.7 20 12 16.7 6.3 20 7.7 13.8 3 9.6 9.2 9 12 3" />
+              </svg>
+              <span data-i18n="builder.topper.goldStar">Gold Star</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="silver-star" role="radio" aria-checked="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2.5 16.5 12 12 21.5 7.5 12 12 2.5" />
+              </svg>
+              <span data-i18n="builder.topper.silverStar">Silver Star</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="red-bow" role="radio" aria-checked="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 12c-3-4.5-7.5-4.5-7.5-1s4.5 3.5 7.5 1zm0 0c3-4.5 7.5-4.5 7.5-1s-4.5 3.5-7.5 1z" />
+                <path d="M12 12l-3.5 7M12 12l3.5 7" />
+              </svg>
+              <span data-i18n="builder.topper.redBow">Red Bow</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="glowing-angel" role="radio" aria-checked="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <ellipse cx="12" cy="4.2" rx="3.4" ry="1.2" />
+                <circle cx="12" cy="8.2" r="2.1" />
+                <path d="M12 10.5 7.5 20h9L12 10.5z" />
+                <path d="M9.6 12.2C6 10.2 4.4 13 6.8 15M14.4 12.2C18 10.2 19.6 13 17.2 15" />
+              </svg>
+              <span data-i18n="builder.topper.glowingAngel">Angel</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Light Colors -->
+        <div class="field-block">
+          <div class="field-label-inline">
+            <span class="field-label" data-i18n="builder.lightSchemeLabel">Lights</span>
+            <span id="builder-lights-name" class="field-value-label">Warm Gold</span>
+          </div>
+          <div class="icon-pills cols-2" id="opt-light-scheme" role="radiogroup">
+            <button type="button" class="icon-pill selected" data-value="warm-gold" role="radio" aria-checked="true">
+              <svg viewBox="0 0 48 16" width="38" height="14" fill="none" aria-hidden="true">
+                <path d="M3 4 Q24 14 45 4" stroke="currentColor" stroke-width="1.3" opacity="0.55" />
+                <circle cx="12" cy="8.5" r="2.4" fill="#f5c542" />
+                <circle cx="24" cy="10.8" r="2.4" fill="#fde047" />
+                <circle cx="36" cy="8.5" r="2.4" fill="#f59e0b" />
+              </svg>
+              <span data-i18n="builder.lights.warmGold">Warm Gold</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="multicolor" role="radio" aria-checked="false">
+              <svg viewBox="0 0 48 16" width="38" height="14" fill="none" aria-hidden="true">
+                <path d="M3 4 Q24 14 45 4" stroke="currentColor" stroke-width="1.3" opacity="0.55" />
+                <circle cx="12" cy="8.5" r="2.4" fill="#ef4444" />
+                <circle cx="24" cy="10.8" r="2.4" fill="#f5c542" />
+                <circle cx="36" cy="8.5" r="2.4" fill="#38bdf8" />
+              </svg>
+              <span data-i18n="builder.lights.multicolor">Multicolor</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="icy-blue" role="radio" aria-checked="false">
+              <svg viewBox="0 0 48 16" width="38" height="14" fill="none" aria-hidden="true">
+                <path d="M3 4 Q24 14 45 4" stroke="currentColor" stroke-width="1.3" opacity="0.55" />
+                <circle cx="12" cy="8.5" r="2.4" fill="#bae6fd" />
+                <circle cx="24" cy="10.8" r="2.4" fill="#38bdf8" />
+                <circle cx="36" cy="8.5" r="2.4" fill="#818cf8" />
+              </svg>
+              <span data-i18n="builder.lights.icyBlue">Icy Blue</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="crimson" role="radio" aria-checked="false">
+              <svg viewBox="0 0 48 16" width="38" height="14" fill="none" aria-hidden="true">
+                <path d="M3 4 Q24 14 45 4" stroke="currentColor" stroke-width="1.3" opacity="0.55" />
+                <circle cx="12" cy="8.5" r="2.4" fill="#f43f5e" />
+                <circle cx="24" cy="10.8" r="2.4" fill="#fb7185" />
+                <circle cx="36" cy="8.5" r="2.4" fill="#fde047" />
+              </svg>
+              <span data-i18n="builder.lights.crimson">Crimson</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Ornaments & Count -->
+        <div class="field-block">
+          <div class="field-label-inline">
+            <span class="field-label" data-i18n="builder.ornamentStyleLabel">Ornaments</span>
+            <span id="builder-ornament-name" class="field-value-label">Glass</span>
+          </div>
+          <div class="icon-pills cols-4" id="opt-ornament-style" role="radiogroup">
+            <button type="button" class="icon-pill selected" data-value="baubles" role="radio" aria-checked="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <rect x="10" y="3" width="4" height="2.4" rx="0.8" fill="#c99a3b" />
+                <circle cx="12" cy="13.5" r="7" fill="#a82a24" />
+                <circle cx="9.6" cy="11" r="1.6" fill="#ffffff" opacity="0.45" />
+              </svg>
+              <span data-i18n="builder.ornaments.baubles">Glass</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="stars" role="radio" aria-checked="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <polygon points="12 4 14.4 9.2 20 9.8 15.8 13.6 17 19.2 12 16.3 7 19.2 8.2 13.6 4 9.8 9.6 9.2 12 4" fill="#d4a74a" />
+              </svg>
+              <span data-i18n="builder.ornaments.stars">Stars</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="candy" role="radio" aria-checked="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="7" fill="#f7f5f0" stroke="#c81e3a" stroke-width="1.6" />
+                <path d="M8 8l8 8M16 8l-8 8" stroke="#c81e3a" stroke-width="1.7" stroke-linecap="round" />
+              </svg>
+              <span data-i18n="builder.ornaments.candy">Candy</span>
+            </button>
+            <button type="button" class="icon-pill" data-value="minimal" role="radio" aria-checked="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <rect x="10.2" y="3.5" width="3.6" height="2.2" rx="0.7" fill="#c99a3b" />
+                <circle cx="12" cy="13.5" r="6.5" fill="#f0ece3" stroke="#d5cfc2" stroke-width="1.2" />
+              </svg>
+              <span data-i18n="builder.ornaments.minimal">Ceramic</span>
+            </button>
+          </div>
+
+          <div class="slider-row">
+            <label for="input-ornament-count" class="slider-meta">
+              <span data-i18n="builder.ornamentCountLabel">Count</span>
+              <strong id="ornament-count-value">14</strong>
+            </label>
+            <input type="range" id="input-ornament-count" min="4" max="24" step="1" value="14" />
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <button type="submit" id="btn-create-submit" class="btn btn-pine btn-block btn-lg">
+          <span data-i18n="builder.submitBtn">Create my tree</span>
+        </button>
+        <p class="footer-caption" data-i18n="builder.freeNote">Free, no account needed.</p>
+      </div>
+    </form>
+  </aside>
+
+  <!-- =========================================================
+       DRAWER 2: LEAVE A GIFT (Side/bottom drawer over 3D tree)
+  ========================================================== -->
+  <aside id="drawer-leave-gift" class="side-drawer hidden" role="dialog" aria-modal="false" aria-labelledby="gift-drawer-title">
+    <div class="drawer-handle" aria-hidden="true"></div>
+    <div class="drawer-header">
+      <div>
+        <h2 id="gift-drawer-title" class="serif-heading" data-i18n="giftModal.title">Leave a gift</h2>
+        <p id="gift-modal-recipient" class="sheet-sub"></p>
+      </div>
+      <button type="button" id="btn-close-gift-drawer" class="drawer-close" aria-label="Close">&times;</button>
+    </div>
+
+    <form id="form-leave-gift" class="drawer-form" novalidate>
+      <div class="drawer-body">
+        <div class="gift-preview-well">
+          <div id="gift-builder-preview" class="gift-preview-svg" aria-hidden="true"></div>
+        </div>
+
+        <!-- Pattern -->
+        <div class="field-block">
+          <span class="field-label" data-i18n="giftModal.patternLabel">Wrapping style</span>
+          <div class="icon-pills cols-4" id="opt-gift-pattern" role="radiogroup">
+            <button type="button" class="icon-pill compact selected" data-value="solid" role="radio" aria-checked="true" data-i18n="giftModal.pattern.solid">Solid</button>
+            <button type="button" class="icon-pill compact" data-value="stripes" role="radio" aria-checked="false" data-i18n="giftModal.pattern.stripes">Stripes</button>
+            <button type="button" class="icon-pill compact" data-value="polka" role="radio" aria-checked="false" data-i18n="giftModal.pattern.polka">Polka</button>
+            <button type="button" class="icon-pill compact" data-value="plaid" role="radio" aria-checked="false" data-i18n="giftModal.pattern.plaid">Plaid</button>
+          </div>
+        </div>
+
+        <!-- Colors -->
+        <div class="field-block">
+          <span class="field-label" data-i18n="giftModal.boxColorLabel">Box color</span>
+          <div class="glaze-row" id="opt-box-color" role="radiogroup"></div>
+        </div>
+
+        <div class="field-block">
+          <span class="field-label" data-i18n="giftModal.ribbonColorLabel">Ribbon color</span>
+          <div class="glaze-row" id="opt-ribbon-color" role="radiogroup"></div>
+        </div>
+
+        <!-- Sender -->
+        <div class="field-block">
+          <div class="field-label-inline">
+            <label for="input-sender-name" class="field-label" data-i18n="giftModal.senderLabel">Your name</label>
+            <label class="inline-check">
+              <input type="checkbox" id="check-anonymous" />
+              <span data-i18n="giftModal.anonymousToggle">Send anonymously</span>
+            </label>
+          </div>
+          <input
+            type="text"
+            id="input-sender-name"
+            class="studio-input"
+            maxlength="40"
+            data-i18n-placeholder="giftModal.senderPlaceholder"
+            placeholder="Your name (or Anonymous)"
+          />
+        </div>
+
+        <!-- Message -->
+        <div class="field-block">
+          <div class="field-label-inline">
+            <label for="input-gift-message" class="field-label" data-i18n="giftModal.messageLabel">Message inside</label>
+            <span id="gift-char-count" class="char-counter">0 / 280</span>
+          </div>
+          <textarea
+            id="input-gift-message"
+            class="studio-input studio-textarea"
+            rows="4"
+            maxlength="280"
+            required
+            data-i18n-placeholder="giftModal.messagePlaceholder"
+            placeholder="Write something kind, funny, or unforgettable for December 25..."
+          ></textarea>
+          <span id="gift-form-error" class="field-error hidden"></span>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <button type="submit" id="btn-drop-gift" class="btn btn-pine btn-block btn-lg">
+          <span data-i18n="giftModal.dropBtn">Drop it on the tree</span>
+        </button>
+        <button type="button" id="btn-drop-and-whatsapp" class="btn btn-wa-outline btn-block">
+          <span data-i18n="giftModal.dropAndWhatsapp">Drop &amp; also send a WhatsApp note</span>
+        </button>
+      </div>
+    </form>
+  </aside>
+
+  <!-- =========================================================
+       DRAWER 3: GIFTS LIST & OWNER CONTROLS
+  ========================================================== -->
+  <aside id="drawer-gifts-list" class="side-drawer hidden" role="dialog" aria-modal="false" aria-labelledby="gifts-list-title">
+    <div class="drawer-handle" aria-hidden="true"></div>
+    <div class="drawer-header">
+      <div>
+        <h2 id="gifts-list-title" class="serif-heading" data-i18n="giftsDrawer.title">Gifts under the tree</h2>
+        <p id="gifts-list-sub" class="sheet-sub"></p>
+      </div>
+      <button type="button" id="btn-close-gifts-drawer" class="drawer-close" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Owner Panel (shown inside drawer when authenticated) -->
+      <div id="owner-toolbar" class="owner-box hidden">
+        <div class="owner-box-top">
+          <span class="owner-pill" data-i18n="owner.activeBadge">Owner Mode</span>
+          <button type="button" id="btn-owner-exit" class="subtle-link" data-i18n="owner.lockMode">Exit</button>
+        </div>
+
+        <label class="toggle-row">
+          <span class="toggle-copy">
+            <strong data-i18n="owner.moderateTitle">Manage / remove gifts</strong>
+            <small data-i18n="owner.moderateDesc">Show delete buttons to remove inappropriate notes.</small>
+          </span>
+          <input type="checkbox" id="toggle-owner-moderate" class="switch-input" />
+          <span class="switch-track"></span>
+        </label>
+
+        <label class="toggle-row">
+          <span class="toggle-copy">
+            <strong data-i18n="owner.previewUnlockTitle">Owner early unlock / preview</strong>
+            <small data-i18n="owner.previewUnlockDesc">Read messages before Dec 25 (visible to link holders while on; turn off to re-lock).</small>
+          </span>
+          <input type="checkbox" id="toggle-owner-unlock" class="switch-input" />
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <div id="gifts-list-items" class="gifts-list-items"></div>
+      <p id="gifts-list-empty" class="empty-note hidden" data-i18n="tree.emptyGifts">
+        No gifts under this tree yet. Be the first to leave a secret note!
+      </p>
+    </div>
+  </aside>
+
+  <!-- =========================================================
+       CENTERED STUDIO MODALS
+  ========================================================== -->
+
+  <!-- Modal 1: Open Your Tree (Code Modal — faithful to Abeto) -->
+  <div id="modal-code" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-code-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-code" aria-label="Close">&times;</button>
+      <h2 id="modal-code-title" class="serif-heading" data-i18n="codeModal.title">Open your tree</h2>
+      <p class="sheet-sub" data-i18n="codeModal.desc">Enter a Public Share Code to visit a tree, or include your Owner Code to manage it.</p>
+
+      <form id="form-enter-code" class="modal-form" novalidate>
+        <div class="field-block">
+          <label for="input-access-code" class="field-label" data-i18n="codeModal.treeCodeLabel">Tree code</label>
+          <input
+            type="text"
+            id="input-access-code"
+            class="studio-input code-input"
+            maxlength="32"
+            autocomplete="off"
+            spellcheck="false"
+            data-i18n-placeholder="codeModal.placeholder"
+            placeholder="ELI-2026"
+          />
+        </div>
+
+        <div class="field-block">
+          <div class="field-label-inline">
+            <label for="input-access-owner-code" class="field-label" data-i18n="codeModal.ownerCodeLabel">Owner code</label>
+            <span class="field-value-label" data-i18n="codeModal.optional">Only if it's yours</span>
+          </div>
+          <input
+            type="text"
+            id="input-access-owner-code"
+            class="studio-input code-input soft"
+            maxlength="32"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="ABCD1234"
+          />
+          <p class="tiny-hint" data-i18n="codeModal.ownerHint">You can also enter only your Owner Code above to jump straight to your tree.</p>
+        </div>
+
+        <span id="code-modal-error" class="field-error hidden"></span>
+
+        <button type="submit" id="btn-submit-code" class="btn btn-pine btn-block btn-lg" data-i18n="codeModal.submit">
+          See the tree
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Tree Created -->
+  <div id="modal-created" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-created-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <h2 id="modal-created-title" class="serif-heading" data-i18n="createdModal.title">Your tree is ready</h2>
+      <p class="sheet-sub" data-i18n="createdModal.subtitle">Share your public link with friends and keep your Owner Code somewhere safe.</p>
+
+      <div class="code-vault">
+        <span class="vault-label" data-i18n="createdModal.publicLabel">Public Share Code</span>
+        <div class="vault-row">
+          <code id="created-public-code" class="vault-code">---</code>
+          <button type="button" id="btn-created-copy-public" class="btn btn-soft btn-xs" data-i18n="common.copy">Copy</button>
+        </div>
+      </div>
+
+      <div class="code-vault highlight">
+        <span class="vault-label" data-i18n="createdModal.ownerLabel">Private Owner Access Code</span>
+        <div class="vault-row">
+          <code id="created-owner-code" class="vault-code">---</code>
+          <button type="button" id="btn-created-copy-owner" class="btn btn-soft btn-xs" data-i18n="common.copy">Copy</button>
+        </div>
+        <p class="vault-warn" data-i18n="createdModal.ownerWarning">
+          Save this code right now. You need it to manage gifts and access Owner Mode from any device.
+        </p>
+      </div>
+
+      <div class="sheet-actions-stack">
+        <div class="sheet-actions-row">
+          <button type="button" id="btn-created-copy-link" class="btn btn-soft" data-i18n="share.copyLink">Copy Link</button>
+          <button type="button" id="btn-created-whatsapp" class="btn btn-wa-outline" data-i18n="createdModal.shareWhatsapp">WhatsApp</button>
+        </div>
+        <button type="button" id="btn-created-go-tree" class="btn btn-pine btn-block btn-lg" data-i18n="createdModal.goToTree">
+          Go to my tree
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Owner Auth -->
+  <div id="modal-owner-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-owner-auth-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-owner-auth" aria-label="Close">&times;</button>
+      <h2 id="modal-owner-auth-title" class="serif-heading" data-i18n="ownerModal.title">Owner access</h2>
+      <p class="sheet-sub" data-i18n="ownerModal.desc">Enter the private Owner Code you received when creating this tree.</p>
+
+      <form id="form-owner-auth" class="modal-form" novalidate>
+        <input
+          type="text"
+          id="input-owner-code"
+          class="studio-input code-input"
+          maxlength="32"
+          autocomplete="off"
+          spellcheck="false"
+          data-i18n-placeholder="ownerModal.placeholder"
+          placeholder="ABCD1234"
+          required
+        />
+        <span id="owner-auth-error" class="field-error hidden"></span>
+        <button type="submit" id="btn-verify-owner" class="btn btn-pine btn-block btn-lg" data-i18n="ownerModal.submit">
+          Unlock Owner Mode
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 4: Share Tree -->
+  <div id="modal-share" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-share-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-share" aria-label="Close">&times;</button>
+      <h2 id="modal-share-title" class="serif-heading" data-i18n="share.heading">Share this tree</h2>
+      <p class="sheet-sub" data-i18n="share.subtitle">Invite friends and family to leave wrapped messages under your tree.</p>
+
+      <div class="share-url-preview">
+        <code id="share-url-display"></code>
+      </div>
+
+      <div class="share-grid">
+        <button type="button" id="btn-share-copy" class="share-tile">
+          <span class="tile-title" data-i18n="share.copyLink">Copy Link</span>
+        </button>
+        <button type="button" id="btn-share-whatsapp" class="share-tile wa">
+          <span class="tile-title" data-i18n="share.whatsapp">WhatsApp</span>
+        </button>
+        <button type="button" id="btn-share-x" class="share-tile">
+          <span class="tile-title" data-i18n="share.twitter">Share on X</span>
+        </button>
+        <button type="button" id="btn-share-ig" class="share-tile ig">
+          <span class="tile-title" data-i18n="share.igStory">Copy for IG Story</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Gift Dropped Confirmation -->
+  <div id="modal-gift-sent" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sent-title">
+    <div class="modal-sheet centered">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-gift-sent" aria-label="Close">&times;</button>
+      <div id="gift-sent-preview" class="gift-sent-svg" aria-hidden="true"></div>
+      <h2 id="modal-sent-title" class="serif-heading" data-i18n="sentModal.title">Gift placed under the tree</h2>
+      <p id="sent-modal-desc" class="sheet-sub" data-i18n="sentModal.desc">Your message is wrapped and locked until December 25.</p>
+
+      <div class="sheet-actions-stack">
+        <button type="button" id="btn-sent-share-link" class="btn btn-pine btn-block btn-lg" data-i18n="sentModal.shareTree">Share this tree</button>
+        <div class="sheet-actions-row">
+          <button type="button" id="btn-sent-share-wa" class="btn btn-wa-outline" data-i18n="share.whatsapp">WhatsApp</button>
+          <button type="button" id="btn-sent-create-own" class="btn btn-soft" data-i18n="tree.createYourOwn">Make my own</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 6: Inspect / Unwrap Gift -->
+  <div id="modal-gift-view" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gift-view-sender">
+    <div class="modal-sheet centered">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-gift-view" aria-label="Close">&times;</button>
+
+      <!-- Locked State -->
+      <div id="gift-locked-state" class="gift-view-body hidden">
+        <div id="gift-locked-svg" class="gift-locked-box"></div>
+        <span class="locked-badge" data-i18n="unwrap.lockedPill">Opens on December 25</span>
+        <h2 id="gift-locked-from" class="serif-heading">From: ---</h2>
+        <p class="sheet-sub" data-i18n="unwrap.lockedPlayful">
+          No peeking yet. This gift stays sealed until Christmas morning.
+        </p>
+        <p id="gift-locked-countdown" class="locked-mini-cd"></p>
+      </div>
+
+      <!-- Unlocked / Unwrap Animation State -->
+      <div id="gift-unlocked-state" class="gift-view-body hidden">
+        <div class="unwrap-stage">
+          <div class="confetti-burst" id="confetti-burst" aria-hidden="true"></div>
+          <div id="unwrap-box-anim" class="unwrap-box-anim"></div>
+        </div>
+
+        <article id="unwrap-letter-card" class="letter-card hidden">
+          <div class="letter-top">
+            <span class="letter-tag" data-i18n="unwrap.fromLabel">From</span>
+            <h2 id="gift-view-sender" class="letter-sender">---</h2>
+          </div>
+          <p id="gift-view-message" class="letter-message"></p>
+          <div id="gift-view-notice" class="letter-notice hidden"></div>
+          <div class="letter-footer">
+            <span id="gift-view-date" class="letter-date"></span>
+          </div>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 7: Confirm Delete Gift -->
+  <div id="modal-delete-gift" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-delete-gift" aria-label="Close">&times;</button>
+      <h2 id="delete-modal-title" class="serif-heading" data-i18n="deleteModal.title">Remove this gift?</h2>
+      <p id="delete-modal-desc" class="sheet-sub" data-i18n="deleteModal.desc">This permanently removes the gift and its message from your tree.</p>
+      <div class="sheet-actions-row">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-delete-gift" data-i18n="common.cancel">Cancel</button>
+        <button type="button" id="btn-confirm-delete" class="btn btn-danger" data-i18n="deleteModal.confirm">Delete gift</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 8: Support / Donation (MTN MoMo, Airtel Money & Sendwave) -->
+  <div id="modal-donate" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="donate-modal-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-donate" aria-label="Close">&times;</button>
+      <h2 id="donate-modal-title" class="serif-heading">Support TreeDrop</h2>
+      <p class="sheet-sub">TreeDrop is free for everyone. Support Kasumba Elijah directly via Mobile Money or Sendwave.</p>
+
+      <!-- MTN MoMo / Airtel Money Interactive Switcher -->
+      <div class="momo-card">
+        <div class="momo-tabs" role="tablist" aria-label="Mobile Money network">
+          <button type="button" class="momo-tab active" data-network="mtn" role="tab" aria-selected="true">
+            <span class="net-dot dot-mtn" aria-hidden="true"></span>
+            <span>MTN MoMo</span>
+          </button>
+          <button type="button" class="momo-tab" data-network="airtel" role="tab" aria-selected="false">
+            <span class="net-dot dot-airtel" aria-hidden="true"></span>
+            <span>Airtel Money</span>
+          </button>
+        </div>
+
+        <div class="momo-field">
+          <span id="donate-network-label" class="vault-label">MTN MoMo Number</span>
+          <div class="vault-row">
+            <code id="donate-phone-display" class="vault-code">+256 772 284 796</code>
+            <button type="button" id="btn-copy-momo" class="btn btn-soft btn-xs">Copy</button>
+          </div>
+        </div>
+
+        <div class="momo-footer-row">
+          <div class="momo-field">
+            <span class="vault-label">Account Name</span>
+            <strong id="donate-holder-name" class="momo-holder">Kasumba Elijah</strong>
+          </div>
+          <a id="btn-dial-ussd" href="tel:*165%23" class="btn btn-soft btn-xs">
+            Dial <span id="donate-ussd-code">*165#</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Sendwave (International -> Uganda MTN MoMo) -->
+      <a id="btn-donate-sendwave" href="https://try.sendwave.com/kjap/e7fd8vd4" target="_blank" rel="noopener noreferrer" class="sendwave-row">
+        <div class="sendwave-copy">
+          <strong>Send with Sendwave</strong>
+          <small id="donate-sendwave-meta">To Kasumba Elijah &middot; MTN +256 772 284 796</small>
+        </div>
+        <span class="sendwave-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Modal 9: How It Works FAQ (Minimal Abeto-style help) -->
+  <div id="modal-help" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-help" aria-label="Close">&times;</button>
+      <h2 id="help-modal-title" class="serif-heading" data-i18n="help.title">How it works</h2>
+      <p class="sheet-sub" data-i18n="help.subtitle">Everything you need to know about TreeDrop.</p>
+
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary data-i18n="help.q1">What is TreeDrop?</summary>
+          <p data-i18n="help.a1">A 3D virtual Christmas tree where friends and family leave you wrapped gifts with secret messages inside. Everything unlocks on December 25.</p>
+        </details>
+        <details class="faq-item">
+          <summary data-i18n="help.q2">How do friends leave me gifts?</summary>
+          <p data-i18n="help.a2">Share your tree link on WhatsApp, X, or Instagram Stories. Anyone with your link can pick a wrapping style and place a gift under your tree — no sign-up required.</p>
+        </details>
+        <details class="faq-item">
+          <summary data-i18n="help.q3">When can I open my gifts?</summary>
+          <p data-i18n="help.a3">All messages stay sealed until December 25. Before Christmas Day, you can see each wrapped box and who sent it.</p>
+        </details>
+        <details class="faq-item">
+          <summary data-i18n="help.q4">What is my private Owner Code for?</summary>
+          <p data-i18n="help.a4">Your Owner Code lets you unlock Owner Mode on any device to moderate or remove unwanted gifts, or preview unlocking early.</p>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

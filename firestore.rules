@@ -1,0 +1,433 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — TreeDrop (No Firebase Auth, Two-Code Model)
+// ===============================================================
+//
+// TreeDrop is a pure-static virtual Christmas tree web app hosted on GitHub Pages
+// without Firebase Authentication. Authorization uses a two-code model:
+//   - Public Share Code (`treeCode`): uppercase code shared with friends to view
+//     the tree and drop wrapped gifts.
+//   - Private Owner Access Code (`ownerCode`): high-entropy secret held only by
+//     the tree owner, hashed client-side with SHA-256 into:
+//       * tokenHash  = sha256(treeCode + ':' + ownerCode)
+//       * globalHash = sha256('treedrop:' + ownerCode)
+//
+// IMPORTANT TIME-LOCK NOTE:
+//   `timestamp.date(2026, 12, 25)` evaluates to `2026-12-25T00:00:00Z` (UTC midnight),
+//   NOT the viewer's local timezone midnight.
+//
+// IMPORTANT EARLY-UNLOCK NOTE:
+//   Setting `trees/{treeCode}.ownerUnlocked = true` makes `giftMessages` readable
+//   to anyone who has the tree's Public Share Code until `ownerUnlocked` is set
+//   back to `false` (or until Christmas UTC arrives).
+//
+// ---------------------------------------------------------------
+// Collection: trees
+// Document ID: {treeCode} (3-24 chars, ^[A-Z0-9-]+$)
+// Fields:
+//   - publicCode: string (required, immutable, must equal treeCode)
+//   - displayName: string (required, immutable, 1-40 chars, non-blank)
+//   - treeStyle: string (required, immutable, enum: 'classic-pine' | 'frosted-white' | 'emerald' | 'dark-spruce')
+//   - lightScheme: string (required, immutable, enum: 'warm-gold' | 'multicolor' | 'icy-blue' | 'crimson')
+//   - ornamentStyle: string (required, immutable, enum: 'baubles' | 'stars' | 'candy' | 'minimal')
+//   - ornamentCount: int (required, immutable, 4..24)
+//   - topper: string (required, immutable, enum: 'gold-star' | 'silver-star' | 'red-bow' | 'glowing-angel')
+//   - ownerUnlocked: bool (required, must be false on create; owner-mutable via atomic lastAuth batch)
+//   - createdAt: timestamp (required, immutable, must equal request.time on create)
+//
+// Collection: trees/{treeCode}/ownerTokens
+// Document ID: {tokenHash} (64-char lowercase hex SHA-256 of `treeCode + ':' + ownerCode`)
+// Fields:
+//   - createdAt: timestamp (required, immutable, must equal request.time)
+//   - valid: bool (required, immutable, must be true)
+//
+// Collection: ownerLookup
+// Document ID: {globalHash} (64-char lowercase hex SHA-256 of `'treedrop:' + ownerCode`)
+// Fields:
+//   - publicCode: string (required, immutable, valid treeCode created atomically in same batch)
+//   - createdAt: timestamp (required, immutable, must equal request.time)
+//
+// Document: trees/{treeCode}/private/lastAuth  (WRITE-ONLY PROOF — NEVER READABLE)
+// Fields:
+//   - tokenHash: string (required, 64-char lowercase hex matching an existing/atomic ownerToken)
+//   - action: string (required, enum: 'create_tree' | 'toggle_unlock' | 'delete_gift')
+//   - target: string (required, treeCode for 'create_tree'/'toggle_unlock', giftId for 'delete_gift')
+//   - actionAt: timestamp (required, must equal request.time)
+//
+// Collection: trees/{treeCode}/gifts
+// Document ID: {giftId} (1-64 chars, ^[A-Za-z0-9_-]+$)
+// Fields:
+//   - senderName: string (required, immutable, 1-40 chars, non-blank)
+//   - pattern: string (required, immutable, enum: 'solid' | 'stripes' | 'polka' | 'plaid')
+//   - boxColor: string (required, immutable, ^#[0-9A-Fa-f]{6}$)
+//   - ribbonColor: string (required, immutable, ^#[0-9A-Fa-f]{6}$)
+//   - createdAt: timestamp (required, immutable, must equal request.time)
+//
+// Collection: trees/{treeCode}/giftMessages
+// Document ID: {giftId} (must match corresponding document in trees/{treeCode}/gifts/{giftId})
+// Fields:
+//   - message: string (required, immutable, 1-280 chars, non-blank)
+//   - createdAt: timestamp (required, immutable, must equal request.time)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Strict schema checks
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasExactFields(data, fields) {
+      return hasOnlyAllowedFields(data, fields) && hasRequiredFields(data, fields);
+    }
+
+    // Ensure specified fields are not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a non-blank string within [minLen, maxLen]
+    function isValidNonBlankString(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen &&
+             val.trim().size() >= 1;
+    }
+
+    // Validate 6-digit hex color (e.g. #C41E3A)
+    function isValidHexColor(val) {
+      return val is string &&
+             val.size() == 7 &&
+             val.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    // Validate 64-char lowercase hex SHA-256 digest
+    function isValidSha256Hex(val) {
+      return val is string &&
+             val.size() == 64 &&
+             val.matches('^[0-9a-f]{64}$');
+    }
+
+    // Validate Public Share Code format (3-24 uppercase alphanumeric/hyphen)
+    function isValidTreeCode(code) {
+      return code is string &&
+             code.size() >= 3 &&
+             code.size() <= 24 &&
+             code.matches('^[A-Z0-9-]+$');
+    }
+
+    // Validate Gift ID format (Firestore auto-ID, UUID, or URL-safe ID)
+    function isValidGiftId(giftId) {
+      return giftId is string &&
+             giftId.size() >= 1 &&
+             giftId.size() <= 64 &&
+             giftId.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    // Path helpers
+    function treePath(treeCode) {
+      return /databases/$(database)/documents/trees/$(treeCode);
+    }
+
+    function ownerTokenPath(treeCode, tokenHash) {
+      return /databases/$(database)/documents/trees/$(treeCode)/ownerTokens/$(tokenHash);
+    }
+
+    function lastAuthPath(treeCode) {
+      return /databases/$(database)/documents/trees/$(treeCode)/private/lastAuth;
+    }
+
+    function giftPath(treeCode, giftId) {
+      return /databases/$(database)/documents/trees/$(treeCode)/gifts/$(giftId);
+    }
+
+    function giftMessagePath(treeCode, giftId) {
+      return /databases/$(database)/documents/trees/$(treeCode)/giftMessages/$(giftId);
+    }
+
+    // Verify that `private/lastAuth` matches expected action, target, and batch timestamp
+    function isMatchingLastAuth(authData, expectedAction, expectedTarget) {
+      return authData.action == expectedAction &&
+             authData.target == expectedTarget &&
+             authData.actionAt == request.time &&
+             isValidSha256Hex(authData.tokenHash);
+    }
+
+    // Verify an atomic owner-authorized writeBatch via `private/lastAuth`
+    function isAuthorizedOwnerAction(treeCode, expectedAction, expectedTarget) {
+      let authDocPath = lastAuthPath(treeCode);
+      return existsAfter(authDocPath) &&
+             isMatchingLastAuth(getAfter(authDocPath).data, expectedAction, expectedTarget);
+    }
+
+    // Verify tree creation is atomically paired with `private/lastAuth` and `ownerTokens/{tokenHash}`
+    function isValidTreeCreationAuth(treeCode, authData) {
+      return isMatchingLastAuth(authData, 'create_tree', treeCode) &&
+             existsAfter(ownerTokenPath(treeCode, authData.tokenHash));
+    }
+
+    function hasAtomicOwnerToken(treeCode) {
+      let authDocPath = lastAuthPath(treeCode);
+      return existsAfter(authDocPath) &&
+             isValidTreeCreationAuth(treeCode, getAfter(authDocPath).data);
+    }
+
+    // Check if giftMessages for a tree are unlocked:
+    //   - On/after 2026-12-25T00:00:00Z (UTC midnight — short-circuited first to avoid extra get() on Christmas)
+    //   - OR while the owner has toggled `ownerUnlocked == true` on the parent tree document
+    function isTreeUnlocked(treeCode) {
+      return request.time >= timestamp.date(2026, 12, 25) ||
+             (exists(treePath(treeCode)) &&
+              get(treePath(treeCode)).data.ownerUnlocked == true);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH create and update)
+    // ===============================================================
+
+    function isValidTree(data, treeCode) {
+      return isValidTreeCode(treeCode) &&
+             hasExactFields(data, [
+               'publicCode',
+               'displayName',
+               'treeStyle',
+               'lightScheme',
+               'ornamentStyle',
+               'ornamentCount',
+               'topper',
+               'ownerUnlocked',
+               'createdAt'
+             ]) &&
+             data.publicCode is string &&
+             data.publicCode == treeCode &&
+             isValidNonBlankString(data.displayName, 1, 40) &&
+             data.treeStyle is string &&
+             data.treeStyle in ['classic-pine', 'frosted-white', 'emerald', 'dark-spruce'] &&
+             data.lightScheme is string &&
+             data.lightScheme in ['warm-gold', 'multicolor', 'icy-blue', 'crimson'] &&
+             data.ornamentStyle is string &&
+             data.ornamentStyle in ['baubles', 'stars', 'candy', 'minimal'] &&
+             data.ornamentCount is int &&
+             data.ornamentCount >= 4 &&
+             data.ornamentCount <= 24 &&
+             data.topper is string &&
+             data.topper in ['gold-star', 'silver-star', 'red-bow', 'glowing-angel'] &&
+             data.ownerUnlocked is bool &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidOwnerToken(data) {
+      return hasExactFields(data, ['createdAt', 'valid']) &&
+             data.valid is bool &&
+             data.valid == true &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    function isValidOwnerLookup(data) {
+      return hasExactFields(data, ['publicCode', 'createdAt']) &&
+             isValidTreeCode(data.publicCode) &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    function isValidLastAuth(data, treeCode) {
+      return hasExactFields(data, ['tokenHash', 'action', 'target', 'actionAt']) &&
+             isValidSha256Hex(data.tokenHash) &&
+             data.action is string &&
+             data.action in ['create_tree', 'toggle_unlock', 'delete_gift'] &&
+             data.target is string &&
+             data.target.size() >= 1 &&
+             data.target.size() <= 64 &&
+             (
+               (data.action in ['create_tree', 'toggle_unlock'] && data.target == treeCode) ||
+               (data.action == 'delete_gift' && isValidGiftId(data.target))
+             ) &&
+             data.actionAt is timestamp &&
+             data.actionAt == request.time;
+    }
+
+    function isValidGift(data) {
+      return hasExactFields(data, [
+               'senderName',
+               'pattern',
+               'boxColor',
+               'ribbonColor',
+               'createdAt'
+             ]) &&
+             isValidNonBlankString(data.senderName, 1, 40) &&
+             data.pattern is string &&
+             data.pattern in ['solid', 'stripes', 'polka', 'plaid'] &&
+             isValidHexColor(data.boxColor) &&
+             isValidHexColor(data.ribbonColor) &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    function isValidGiftMessage(data) {
+      return hasExactFields(data, ['message', 'createdAt']) &&
+             isValidNonBlankString(data.message, 1, 280) &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Public Tree Metadata
+    match /trees/{treeCode} {
+      // Single-document lookup by Public Share Code only; prevent scraping/enumeration
+      allow get: if isValidTreeCode(treeCode);
+      allow list: if false;
+
+      // Anyone can create a new tree if it does not yet exist, with ownerUnlocked == false,
+      // atomically accompanied by `private/lastAuth` ('create_tree') and `ownerTokens/{tokenHash}`
+      allow create: if isValidTree(request.resource.data, treeCode) &&
+                       request.resource.data.ownerUnlocked == false &&
+                       request.resource.data.createdAt == request.time &&
+                       hasAtomicOwnerToken(treeCode);
+
+      // Owner-only update via atomic `private/lastAuth` proof; ONLY `ownerUnlocked` may change
+      allow update: if isValidTree(request.resource.data, treeCode) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUnlocked']) &&
+                       areImmutableFieldsUnchanged([
+                         'publicCode',
+                         'displayName',
+                         'treeStyle',
+                         'lightScheme',
+                         'ornamentStyle',
+                         'ornamentCount',
+                         'topper',
+                         'createdAt'
+                       ]) &&
+                       isAuthorizedOwnerAction(treeCode, 'toggle_unlock', treeCode);
+
+      allow delete: if false;
+
+      // 2. Private Owner Verification Sentinel (hashed token existence check)
+      match /ownerTokens/{tokenHash} {
+        // Owner verifies entered Owner Access Code by hashing and checking existence; no enumeration
+        allow get: if isValidTreeCode(treeCode) && isValidSha256Hex(tokenHash);
+        allow list: if false;
+
+        // Created ONLY once, atomically during parent tree creation, matching `private/lastAuth.tokenHash`
+        allow create: if isValidTreeCode(treeCode) &&
+                         isValidSha256Hex(tokenHash) &&
+                         isValidOwnerToken(request.resource.data) &&
+                         !exists(treePath(treeCode)) &&
+                         existsAfter(treePath(treeCode)) &&
+                         isAuthorizedOwnerAction(treeCode, 'create_tree', treeCode) &&
+                         getAfter(lastAuthPath(treeCode)).data.tokenHash == tokenHash;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // 4. Write-Only Owner Action Proof Document (used inside atomic owner writeBatch)
+      match /private/lastAuth {
+        // NEVER readable by anyone so `tokenHash` can never be leaked
+        allow read: if false;
+
+        // Allowed either during atomic tree creation OR on an existing tree with a valid ownerToken
+        allow create: if isValidTreeCode(treeCode) &&
+                         isValidLastAuth(request.resource.data, treeCode) &&
+                         (
+                           (request.resource.data.action == 'create_tree' &&
+                            !exists(treePath(treeCode)) &&
+                            existsAfter(treePath(treeCode)) &&
+                            existsAfter(ownerTokenPath(treeCode, request.resource.data.tokenHash)))
+                           ||
+                           (request.resource.data.action in ['toggle_unlock', 'delete_gift'] &&
+                            exists(treePath(treeCode)) &&
+                            exists(ownerTokenPath(treeCode, request.resource.data.tokenHash)))
+                         );
+
+        // Owner updates `lastAuth` inside atomic `toggle_unlock` or `delete_gift` batches
+        allow update: if isValidTreeCode(treeCode) &&
+                         isValidLastAuth(request.resource.data, treeCode) &&
+                         request.resource.data.action in ['toggle_unlock', 'delete_gift'] &&
+                         exists(treePath(treeCode)) &&
+                         exists(ownerTokenPath(treeCode, request.resource.data.tokenHash));
+
+        allow delete: if false;
+      }
+
+      // 5. Public Wrapped Gift Appearance (always visible under the tree for existing trees)
+      match /gifts/{giftId} {
+        // Supports both single-doc `get` and real-time `onSnapshot` / `list` queries on gifts
+        allow read: if isValidTreeCode(treeCode) && exists(treePath(treeCode));
+
+        // Anyone may drop a gift on an existing tree, atomically paired with `giftMessages/{giftId}`
+        allow create: if isValidTreeCode(treeCode) &&
+                         isValidGiftId(giftId) &&
+                         isValidGift(request.resource.data) &&
+                         exists(treePath(treeCode)) &&
+                         !exists(giftMessagePath(treeCode, giftId)) &&
+                         existsAfter(giftMessagePath(treeCode, giftId));
+
+        allow update: if false;
+
+        // Owner-only deletion via atomic `private/lastAuth` proof; must delete paired giftMessage too
+        allow delete: if isValidTreeCode(treeCode) &&
+                         isValidGiftId(giftId) &&
+                         isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId) &&
+                         !existsAfter(giftMessagePath(treeCode, giftId));
+      }
+
+      // 6. Time-Locked Secret Gift Message (paired 1:1 with `gifts/{giftId}`)
+      match /giftMessages/{giftId} {
+        // Readable ONLY on/after 2026-12-25T00:00:00Z (UTC) OR while `ownerUnlocked == true`
+        allow read: if isValidTreeCode(treeCode) && isTreeUnlocked(treeCode);
+
+        // Created atomically in the exact same writeBatch as `gifts/{giftId}`
+        allow create: if isValidTreeCode(treeCode) &&
+                         isValidGiftId(giftId) &&
+                         isValidGiftMessage(request.resource.data) &&
+                         exists(treePath(treeCode)) &&
+                         !exists(giftPath(treeCode, giftId)) &&
+                         existsAfter(giftPath(treeCode, giftId));
+
+        allow update: if false;
+
+        // Owner-only deletion via atomic `private/lastAuth` proof; must delete paired gift too
+        allow delete: if isValidTreeCode(treeCode) &&
+                         isValidGiftId(giftId) &&
+                         isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId) &&
+                         !existsAfter(giftPath(treeCode, giftId));
+      }
+    }
+
+    // 3. Optional Global Owner-Code Lookup (resolves Owner Code -> Public Share Code)
+    match /ownerLookup/{globalHash} {
+      // Lookup by hashed Owner Access Code only; prevent enumeration
+      allow get: if isValidSha256Hex(globalHash);
+      allow list: if false;
+
+      // Created atomically inside the same writeBatch as the referenced tree
+      allow create: if isValidSha256Hex(globalHash) &&
+                       isValidOwnerLookup(request.resource.data) &&
+                       !exists(treePath(request.resource.data.publicCode)) &&
+                       existsAfter(treePath(request.resource.data.publicCode));
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Default Deny — explicitly block all other collections, subcollections, and paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

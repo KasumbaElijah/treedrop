@@ -1,27 +1,20 @@
 /**
  * TreeDrop — Firebase Configuration
  * ------------------------------------------------------------
- * Replace the placeholder values below with your own Firebase
- * Web App configuration from:
- *   Firebase Console -> Project Settings -> Your apps -> Web app
- *
- * Until you replace these placeholders, TreeDrop automatically
- * runs in Local Demo Mode (saved in your browser's localStorage)
- * so you can preview and test every feature locally.
+ * Connected to Firebase project: treedrop-elijah
  */
 
 export const firebaseConfig = {
-  apiKey: "YOUR_FIREBASE_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",
-  messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
-  appId: "YOUR_FIREBASE_APP_ID"
+  apiKey: "AIzaSyCLHLFYzTsdF-QmwW76l5v16DyACwXmSHo",
+  authDomain: "treedrop-elijah.firebaseapp.com",
+  projectId: "treedrop-elijah",
+  storageBucket: "treedrop-elijah.firebasestorage.app",
+  messagingSenderId: "536454289257",
+  appId: "1:536454289257:web:076fab18e6d85152698ff8"
 };
 
 /**
- * Returns true once you have replaced the placeholder values above
- * with your real Firebase project credentials.
+ * Returns true once valid Firebase project credentials are present.
  */
 export function isFirebaseConfigured() {
   const requiredKeys = ["apiKey", "projectId", "appId"];

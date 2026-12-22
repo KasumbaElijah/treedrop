@@ -10,13 +10,14 @@ Built to deploy directly to **GitHub Pages** with a custom domain and **Firebase
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | Single-page markup (Landing, Tree Builder, Tree View, and all Modals) |
+| `index.html` | Single-page markup (Landing, Tree Builder, Tree View, Auth & Support Modals) |
 | `styles.css` | Clean warm-studio editorial layout, slide-over drawers, and unwrap animations |
-| `app.js` | Editable `CONFIG` object, Three.js 3D ceramic tree & clickable 3D gifts, Firestore real-time sync, and Local Demo fallback |
+| `app.js` | Editable `CONFIG` object, Three.js 3D ceramic tree & clickable 3D gifts, Firebase Auth (Email/Password + Forgot Password), Firestore real-time sync, and Local Demo fallback |
 | `firebase-config.js` | Your Firebase Web App credentials (runs in Local Demo Mode until filled in) |
-| `firestore.rules` | Production-ready Cloud Firestore Security Rules (also included below for copy-paste) |
-| `CNAME` | Custom domain placeholder for GitHub Pages (`treedrop.yourdomain.com`) |
-| `README.md` | Setup, security rules, GitHub Pages, DNS, and testing guide |
+| `firestore.rules` | Production-ready Cloud Firestore Security Rules (dual Firebase Auth + legacy tree compatibility) |
+| `firebase.json` | Firebase CLI deployment config for Firestore rules and Email/Password Authentication |
+| `og-image.jpg` | Open Graph / social share preview image (`1200×630`) |
+| `README.md` | Setup, security rules, GitHub Pages, and testing guide |
 
 ---
 
@@ -48,11 +49,12 @@ export const CONFIG = {
 ## 1. Create a Free Firebase Project & Firestore Database
 
 1. Go to [console.firebase.google.com](https://console.firebase.google.com/) and click **Add project** (e.g., `treedrop`). Google Analytics is optional.
-2. In the left sidebar, open **Build → Firestore Database** and click **Create database**.
+2. In the left sidebar, open **Build → Authentication** → **Get started** → **Sign-in method**, enable **Email/Password**, and add your GitHub Pages / custom domain under **Settings → Authorized domains**.
+3. Open **Build → Firestore Database** and click **Create database**.
    - Choose a region close to your audience (e.g., `eur3` or `nam5`).
    - Start in **Production mode** (we will apply TreeDrop's custom rules next).
-3. Go to **Project Overview → Project settings** (gear icon) → **Your apps** → click the **`</>` (Web)** icon to register a web app (e.g., `TreeDrop Web`).
-4. Copy the `firebaseConfig` object and paste the values into `firebase-config.js`:
+4. Go to **Project Overview → Project settings** (gear icon) → **Your apps** → click the **`</>` (Web)** icon to register a web app (e.g., `TreeDrop Web`).
+5. Copy the `firebaseConfig` object and paste the values into `firebase-config.js`:
 
 ```js
 export const firebaseConfig = {
@@ -73,297 +75,13 @@ Once real values replace the `YOUR_...` placeholders, TreeDrop automatically swi
 
 TreeDrop separates public wrapped-gift metadata (`trees/{treeCode}/gifts/{giftId}`) from sealed gift messages (`trees/{treeCode}/giftMessages/{giftId}`). That allows everyone to see wrapped boxes stacked under the tree immediately while **blocking all reads of message text on the server before December 25** (unless the tree owner enables Early Unlock).
 
-1. In Firebase Console, open **Build → Firestore Database → Rules**.
-2. Replace the default rules with the exact rules from `firestore.rules` below and click **Publish**:
+1. In Firebase Console, open **Build → Firestore Database → Rules**, paste the full contents of [`firestore.rules`](./firestore.rules), and click **Publish** — or deploy directly via the Firebase CLI:
 
-```firestore
-rules_version = '2';
-
-service cloud.firestore {
-  match /databases/{database}/documents {
-
-    // Helper Functions
-    function hasOnlyAllowedFields(data, fields) {
-      return data.keys().hasOnly(fields);
-    }
-
-    function hasRequiredFields(data, fields) {
-      return data.keys().hasAll(fields);
-    }
-
-    function hasExactFields(data, fields) {
-      return hasOnlyAllowedFields(data, fields) && hasRequiredFields(data, fields);
-    }
-
-    function areImmutableFieldsUnchanged(fields) {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
-    }
-
-    function isValidNonBlankString(val, minLen, maxLen) {
-      return val is string &&
-             val.size() >= minLen &&
-             val.size() <= maxLen &&
-             val.trim().size() >= 1;
-    }
-
-    function isValidHexColor(val) {
-      return val is string &&
-             val.size() == 7 &&
-             val.matches('^#[0-9A-Fa-f]{6}$');
-    }
-
-    function isValidSha256Hex(val) {
-      return val is string &&
-             val.size() == 64 &&
-             val.matches('^[0-9a-f]{64}$');
-    }
-
-    function isValidTreeCode(code) {
-      return code is string &&
-             code.size() >= 3 &&
-             code.size() <= 24 &&
-             code.matches('^[A-Z0-9-]+$');
-    }
-
-    function isValidGiftId(giftId) {
-      return giftId is string &&
-             giftId.size() >= 1 &&
-             giftId.size() <= 64 &&
-             giftId.matches('^[A-Za-z0-9_-]+$');
-    }
-
-    function treePath(treeCode) {
-      return /databases/$(database)/documents/trees/$(treeCode);
-    }
-
-    function ownerTokenPath(treeCode, tokenHash) {
-      return /databases/$(database)/documents/trees/$(treeCode)/ownerTokens/$(tokenHash);
-    }
-
-    function lastAuthPath(treeCode) {
-      return /databases/$(database)/documents/trees/$(treeCode)/private/lastAuth;
-    }
-
-    function giftPath(treeCode, giftId) {
-      return /databases/$(database)/documents/trees/$(treeCode)/gifts/$(giftId);
-    }
-
-    function giftMessagePath(treeCode, giftId) {
-      return /databases/$(database)/documents/trees/$(treeCode)/giftMessages/$(giftId);
-    }
-
-    function isMatchingLastAuth(authData, expectedAction, expectedTarget) {
-      return authData.action == expectedAction &&
-             authData.target == expectedTarget &&
-             authData.actionAt == request.time &&
-             isValidSha256Hex(authData.tokenHash);
-    }
-
-    function isAuthorizedOwnerAction(treeCode, expectedAction, expectedTarget) {
-      let authDocPath = lastAuthPath(treeCode);
-      return existsAfter(authDocPath) &&
-             isMatchingLastAuth(getAfter(authDocPath).data, expectedAction, expectedTarget);
-    }
-
-    function isValidTreeCreationAuth(treeCode, authData) {
-      return isMatchingLastAuth(authData, 'create_tree', treeCode) &&
-             existsAfter(ownerTokenPath(treeCode, authData.tokenHash));
-    }
-
-    function hasAtomicOwnerToken(treeCode) {
-      let authDocPath = lastAuthPath(treeCode);
-      return existsAfter(authDocPath) &&
-             isValidTreeCreationAuth(treeCode, getAfter(authDocPath).data);
-    }
-
-    // Unlocks at 2026-12-25T00:00:00Z (UTC) OR when the owner toggles ownerUnlocked == true.
-    // Tip: For East Africa Time (UTC+3) midnight (2026-12-24 21:00 UTC), you can replace
-    // `timestamp.date(2026, 12, 25)` with `timestamp.value(1798146000000)`.
-    function isTreeUnlocked(treeCode) {
-      return request.time >= timestamp.date(2026, 12, 25) ||
-             (exists(treePath(treeCode)) &&
-              get(treePath(treeCode)).data.ownerUnlocked == true);
-    }
-
-    // Domain Validators
-    function isValidTree(data, treeCode) {
-      return isValidTreeCode(treeCode) &&
-             hasExactFields(data, [
-               'publicCode', 'displayName', 'treeStyle', 'lightScheme',
-               'ornamentStyle', 'ornamentCount', 'topper', 'ownerUnlocked', 'createdAt'
-             ]) &&
-             data.publicCode is string &&
-             data.publicCode == treeCode &&
-             isValidNonBlankString(data.displayName, 1, 40) &&
-             data.treeStyle in ['classic-pine', 'frosted-white', 'emerald', 'dark-spruce'] &&
-             data.lightScheme in ['warm-gold', 'multicolor', 'icy-blue', 'crimson'] &&
-             data.ornamentStyle in ['baubles', 'stars', 'candy', 'minimal'] &&
-             data.ornamentCount is int &&
-             data.ornamentCount >= 4 &&
-             data.ornamentCount <= 24 &&
-             data.topper in ['gold-star', 'silver-star', 'red-bow', 'glowing-angel'] &&
-             data.ownerUnlocked is bool &&
-             data.createdAt is timestamp;
-    }
-
-    function isValidOwnerToken(data) {
-      return hasExactFields(data, ['createdAt', 'valid']) &&
-             data.valid == true &&
-             data.createdAt == request.time;
-    }
-
-    function isValidOwnerLookup(data) {
-      return hasExactFields(data, ['publicCode', 'createdAt']) &&
-             isValidTreeCode(data.publicCode) &&
-             data.createdAt == request.time;
-    }
-
-    function isValidLastAuth(data, treeCode) {
-      return hasExactFields(data, ['tokenHash', 'action', 'target', 'actionAt']) &&
-             isValidSha256Hex(data.tokenHash) &&
-             data.action in ['create_tree', 'toggle_unlock', 'delete_gift'] &&
-             data.target is string &&
-             data.target.size() >= 1 &&
-             data.target.size() <= 64 &&
-             (
-               (data.action in ['create_tree', 'toggle_unlock'] && data.target == treeCode) ||
-               (data.action == 'delete_gift' && isValidGiftId(data.target))
-             ) &&
-             data.actionAt == request.time;
-    }
-
-    function isValidGift(data) {
-      return hasExactFields(data, [
-               'senderName', 'pattern', 'boxColor', 'ribbonColor', 'createdAt'
-             ]) &&
-             isValidNonBlankString(data.senderName, 1, 40) &&
-             data.pattern in ['solid', 'stripes', 'polka', 'plaid'] &&
-             isValidHexColor(data.boxColor) &&
-             isValidHexColor(data.ribbonColor) &&
-             data.createdAt == request.time;
-    }
-
-    function isValidGiftMessage(data) {
-      return hasExactFields(data, ['message', 'createdAt']) &&
-             isValidNonBlankString(data.message, 1, 280) &&
-             data.createdAt == request.time;
-    }
-
-    // Collection Rules
-    match /trees/{treeCode} {
-      allow get: if isValidTreeCode(treeCode);
-      allow list: if false;
-
-      allow create: if isValidTree(request.resource.data, treeCode) &&
-                       request.resource.data.ownerUnlocked == false &&
-                       request.resource.data.createdAt == request.time &&
-                       hasAtomicOwnerToken(treeCode);
-
-      allow update: if isValidTree(request.resource.data, treeCode) &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUnlocked']) &&
-                       areImmutableFieldsUnchanged([
-                         'publicCode', 'displayName', 'treeStyle', 'lightScheme',
-                         'ornamentStyle', 'ornamentCount', 'topper', 'createdAt'
-                       ]) &&
-                       isAuthorizedOwnerAction(treeCode, 'toggle_unlock', treeCode);
-
-      allow delete: if false;
-
-      match /ownerTokens/{tokenHash} {
-        allow get: if isValidTreeCode(treeCode) && isValidSha256Hex(tokenHash);
-        allow list: if false;
-
-        allow create: if isValidTreeCode(treeCode) &&
-                         isValidSha256Hex(tokenHash) &&
-                         isValidOwnerToken(request.resource.data) &&
-                         !exists(treePath(treeCode)) &&
-                         existsAfter(treePath(treeCode)) &&
-                         isAuthorizedOwnerAction(treeCode, 'create_tree', treeCode) &&
-                         getAfter(lastAuthPath(treeCode)).data.tokenHash == tokenHash;
-
-        allow update, delete: if false;
-      }
-
-      match /private/lastAuth {
-        allow read: if false;
-
-        allow create: if isValidTreeCode(treeCode) &&
-                         isValidLastAuth(request.resource.data, treeCode) &&
-                         (
-                           (request.resource.data.action == 'create_tree' &&
-                            !exists(treePath(treeCode)) &&
-                            existsAfter(treePath(treeCode)) &&
-                            existsAfter(ownerTokenPath(treeCode, request.resource.data.tokenHash)))
-                           ||
-                           (request.resource.data.action in ['toggle_unlock', 'delete_gift'] &&
-                            exists(treePath(treeCode)) &&
-                            exists(ownerTokenPath(treeCode, request.resource.data.tokenHash)))
-                         );
-
-        allow update: if isValidTreeCode(treeCode) &&
-                         isValidLastAuth(request.resource.data, treeCode) &&
-                         request.resource.data.action in ['toggle_unlock', 'delete_gift'] &&
-                         exists(treePath(treeCode)) &&
-                         exists(ownerTokenPath(treeCode, request.resource.data.tokenHash));
-
-        allow delete: if false;
-      }
-
-      match /gifts/{giftId} {
-        allow read: if isValidTreeCode(treeCode) && exists(treePath(treeCode));
-
-        allow create: if isValidTreeCode(treeCode) &&
-                         isValidGiftId(giftId) &&
-                         isValidGift(request.resource.data) &&
-                         exists(treePath(treeCode)) &&
-                         !exists(giftMessagePath(treeCode, giftId)) &&
-                         existsAfter(giftMessagePath(treeCode, giftId));
-
-        allow update: if false;
-
-        allow delete: if isValidTreeCode(treeCode) &&
-                         isValidGiftId(giftId) &&
-                         isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId) &&
-                         !existsAfter(giftMessagePath(treeCode, giftId));
-      }
-
-      match /giftMessages/{giftId} {
-        allow read: if isValidTreeCode(treeCode) && isTreeUnlocked(treeCode);
-
-        allow create: if isValidTreeCode(treeCode) &&
-                         isValidGiftId(giftId) &&
-                         isValidGiftMessage(request.resource.data) &&
-                         exists(treePath(treeCode)) &&
-                         !exists(giftPath(treeCode, giftId)) &&
-                         existsAfter(giftPath(treeCode, giftId));
-
-        allow update: if false;
-
-        allow delete: if isValidTreeCode(treeCode) &&
-                         isValidGiftId(giftId) &&
-                         isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId) &&
-                         !existsAfter(giftPath(treeCode, giftId));
-      }
-    }
-
-    match /ownerLookup/{globalHash} {
-      allow get: if isValidSha256Hex(globalHash);
-      allow list: if false;
-
-      allow create: if isValidSha256Hex(globalHash) &&
-                       isValidOwnerLookup(request.resource.data) &&
-                       !exists(treePath(request.resource.data.publicCode)) &&
-                       existsAfter(treePath(request.resource.data.publicCode));
-
-      allow update, delete: if false;
-    }
-
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}
+```bash
+firebase deploy --only firestore:rules
 ```
+
+*(TreeDrop's `firestore.rules` supports both new **Firebase Auth (Email/Password)** trees—allowing owners to privately preview gifts before Dec 25 and sign in from any device via `users/{uid}/trees`—and existing **legacy Owner Code** trees seamlessly.)*
 
 > **Security Notes:**
 > - All user-submitted text is sanitized and rendered via `textContent` (no `innerHTML` injection).

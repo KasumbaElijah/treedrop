@@ -225,6 +225,95 @@
           </div>
         </div>
 
+        <!-- Owner Account & Custom Password (with Show/Hide Eye & Confirm Password) -->
+        <div id="builder-signed-in-bar" class="signed-in-bar hidden">
+          <div class="signed-in-copy">
+            <span class="vault-label">Signed in as</span>
+            <strong id="builder-signed-in-email">---</strong>
+          </div>
+          <button type="button" id="btn-builder-switch-account" class="btn btn-soft btn-xs">Switch</button>
+        </div>
+
+        <div id="builder-credentials-group" class="credentials-group">
+          <div class="field-block">
+            <div class="field-label-inline">
+              <label for="input-builder-email" class="field-label">Your email</label>
+              <span class="field-value-label">Private · for password reset</span>
+            </div>
+            <input
+              type="email"
+              id="input-builder-email"
+              class="studio-input"
+              maxlength="120"
+              autocomplete="email"
+              placeholder="you@example.com"
+              required
+            />
+          </div>
+
+          <div class="field-block">
+            <div class="field-label-inline">
+              <label for="input-builder-password" class="field-label">Create a password</label>
+              <span class="field-value-label">At least 6 characters</span>
+            </div>
+            <div class="password-wrap">
+              <input
+                type="password"
+                id="input-builder-password"
+                class="studio-input has-eye"
+                minlength="6"
+                maxlength="128"
+                autocomplete="new-password"
+                placeholder="Choose a password"
+                required
+              />
+              <button type="button" class="pw-eye-btn" data-toggle-pw="input-builder-password" aria-label="Show password" aria-pressed="false">
+                <svg class="icon-eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <svg class="icon-eye-closed hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.6 10.6 0 0 1 12 19.5C5.8 19.5 2 12 2 12a18.6 18.6 0 0 1 5.06-5.94" />
+                  <path d="M9.9 4.24A10.9 10.9 0 0 1 12 4.5c6.2 0 10 7.5 10 7.5a18.5 18.5 0 0 1-2.16 3.19" />
+                  <line x1="2" y1="2" x2="22" y2="22" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="field-block">
+            <label for="input-builder-confirm" class="field-label">Confirm password</label>
+            <div class="password-wrap">
+              <input
+                type="password"
+                id="input-builder-confirm"
+                class="studio-input has-eye"
+                minlength="6"
+                maxlength="128"
+                autocomplete="new-password"
+                placeholder="Re-enter your password"
+                required
+              />
+              <button type="button" class="pw-eye-btn" data-toggle-pw="input-builder-confirm" aria-label="Show password" aria-pressed="false">
+                <svg class="icon-eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <svg class="icon-eye-closed hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.6 10.6 0 0 1 12 19.5C5.8 19.5 2 12 2 12a18.6 18.6 0 0 1 5.06-5.94" />
+                  <path d="M9.9 4.24A10.9 10.9 0 0 1 12 4.5c6.2 0 10 7.5 10 7.5a18.5 18.5 0 0 1-2.16 3.19" />
+                  <line x1="2" y1="2" x2="22" y2="22" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="builder-auth-error-row" class="auth-error-row hidden">
+            <span id="builder-auth-error" class="field-error"></span>
+            <button type="button" id="btn-builder-forgot" class="inline-text-link hidden">Forgot password?</button>
+          </div>
+        </div>
+
         <!-- Tree Glaze Swatches -->
         <div class="field-block">
           <div class="field-label-inline">
@@ -520,44 +609,34 @@
        CENTERED STUDIO MODALS
   ========================================================== -->
 
-  <!-- Modal 1: Open Your Tree (Code Modal — faithful to Abeto) -->
+  <!-- Modal 1: Open Your Tree (Tree Code OR Owner Email Sign In) -->
   <div id="modal-code" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-code-title">
     <div class="modal-sheet">
       <div class="sheet-handle" aria-hidden="true"></div>
       <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-code" aria-label="Close">&times;</button>
       <h2 id="modal-code-title" class="serif-heading" data-i18n="codeModal.title">Open your tree</h2>
-      <p class="sheet-sub" data-i18n="codeModal.desc">Enter a Public Share Code to visit a tree, or include your Owner Code to manage it.</p>
+      <p class="sheet-sub" data-i18n="codeModal.desc">Visit any tree with its share code, or sign in with your email and password to open your own.</p>
 
+      <div class="momo-tabs modal-tabs" role="tablist" aria-label="Access method">
+        <button type="button" class="momo-tab active" data-code-tab="code" role="tab" aria-selected="true">Tree code</button>
+        <button type="button" class="momo-tab" data-code-tab="signin" role="tab" aria-selected="false">Owner sign in</button>
+      </div>
+
+      <!-- Tab 1: Public Tree Code (or Legacy Owner Code) -->
       <form id="form-enter-code" class="modal-form" novalidate>
         <div class="field-block">
-          <label for="input-access-code" class="field-label" data-i18n="codeModal.treeCodeLabel">Tree code</label>
+          <label for="input-access-code" class="field-label" data-i18n="codeModal.treeCodeLabel">Tree code or link</label>
           <input
             type="text"
             id="input-access-code"
             class="studio-input code-input"
-            maxlength="32"
+            maxlength="120"
             autocomplete="off"
             spellcheck="false"
             data-i18n-placeholder="codeModal.placeholder"
             placeholder="ELI-2026"
           />
-        </div>
-
-        <div class="field-block">
-          <div class="field-label-inline">
-            <label for="input-access-owner-code" class="field-label" data-i18n="codeModal.ownerCodeLabel">Owner code</label>
-            <span class="field-value-label" data-i18n="codeModal.optional">Only if it's yours</span>
-          </div>
-          <input
-            type="text"
-            id="input-access-owner-code"
-            class="studio-input code-input soft"
-            maxlength="32"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="ABCD1234"
-          />
-          <p class="tiny-hint" data-i18n="codeModal.ownerHint">You can also enter only your Owner Code above to jump straight to your tree.</p>
+          <p class="tiny-hint" data-i18n="codeModal.ownerHint">Enter a tree's public share code (or a legacy 8-character owner code).</p>
         </div>
 
         <span id="code-modal-error" class="field-error hidden"></span>
@@ -565,6 +644,62 @@
         <button type="submit" id="btn-submit-code" class="btn btn-pine btn-block btn-lg" data-i18n="codeModal.submit">
           See the tree
         </button>
+      </form>
+
+      <!-- Tab 2: Owner Email + Password Sign In -->
+      <form id="form-owner-signin-modal" class="modal-form hidden" novalidate>
+        <div class="field-block">
+          <label for="input-signin-email" class="field-label">Email</label>
+          <input
+            type="email"
+            id="input-signin-email"
+            class="studio-input"
+            maxlength="120"
+            autocomplete="email"
+            placeholder="you@example.com"
+            required
+          />
+        </div>
+
+        <div class="field-block">
+          <div class="field-label-inline">
+            <label for="input-signin-password" class="field-label">Password</label>
+            <button type="button" id="btn-signin-forgot" class="inline-text-link">Forgot password?</button>
+          </div>
+          <div class="password-wrap">
+            <input
+              type="password"
+              id="input-signin-password"
+              class="studio-input has-eye"
+              maxlength="128"
+              autocomplete="current-password"
+              placeholder="Your password"
+              required
+            />
+            <button type="button" class="pw-eye-btn" data-toggle-pw="input-signin-password" aria-label="Show password" aria-pressed="false">
+              <svg class="icon-eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <svg class="icon-eye-closed hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.6 10.6 0 0 1 12 19.5C5.8 19.5 2 12 2 12a18.6 18.6 0 0 1 5.06-5.94" />
+                <path d="M9.9 4.24A10.9 10.9 0 0 1 12 4.5c6.2 0 10 7.5 10 7.5a18.5 18.5 0 0 1-2.16 3.19" />
+                <line x1="2" y1="2" x2="22" y2="22" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <span id="signin-modal-error" class="field-error hidden"></span>
+
+        <button type="submit" id="btn-submit-signin" class="btn btn-pine btn-block btn-lg">
+          Sign in &amp; open my tree
+        </button>
+
+        <div id="owner-trees-picker" class="owner-trees-picker hidden">
+          <span class="vault-label">Your trees</span>
+          <div id="owner-trees-list" class="owner-trees-list"></div>
+        </div>
       </form>
     </div>
   </div>
@@ -574,7 +709,7 @@
     <div class="modal-sheet">
       <div class="sheet-handle" aria-hidden="true"></div>
       <h2 id="modal-created-title" class="serif-heading" data-i18n="createdModal.title">Your tree is ready</h2>
-      <p class="sheet-sub" data-i18n="createdModal.subtitle">Share your public link with friends and keep your Owner Code somewhere safe.</p>
+      <p class="sheet-sub" data-i18n="createdModal.subtitle">Share your link with friends so they can drop secret gifts under your tree.</p>
 
       <div class="code-vault">
         <span class="vault-label" data-i18n="createdModal.publicLabel">Public Share Code</span>
@@ -584,14 +719,11 @@
         </div>
       </div>
 
-      <div class="code-vault highlight">
-        <span class="vault-label" data-i18n="createdModal.ownerLabel">Private Owner Access Code</span>
-        <div class="vault-row">
-          <code id="created-owner-code" class="vault-code">---</code>
-          <button type="button" id="btn-created-copy-owner" class="btn btn-soft btn-xs" data-i18n="common.copy">Copy</button>
-        </div>
-        <p class="vault-warn" data-i18n="createdModal.ownerWarning">
-          Save this code right now. You need it to manage gifts and access Owner Mode from any device.
+      <div class="code-vault owner-account-box">
+        <span class="vault-label">Owner Account</span>
+        <strong id="created-owner-email" class="momo-holder">---</strong>
+        <p class="tiny-hint" style="margin-top:6px;">
+          Sign in anytime with your email &amp; password to open Owner Mode, or reset your password by email if you ever forget it.
         </p>
       </div>
 
@@ -607,15 +739,67 @@
     </div>
   </div>
 
-  <!-- Modal 3: Owner Auth -->
+  <!-- Modal 3: Owner Access (Adapts automatically: Email/Password for new trees, Owner Code for legacy trees) -->
   <div id="modal-owner-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-owner-auth-title">
     <div class="modal-sheet">
       <div class="sheet-handle" aria-hidden="true"></div>
       <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-owner-auth" aria-label="Close">&times;</button>
       <h2 id="modal-owner-auth-title" class="serif-heading" data-i18n="ownerModal.title">Owner access</h2>
-      <p class="sheet-sub" data-i18n="ownerModal.desc">Enter the private Owner Code you received when creating this tree.</p>
+      <p id="owner-auth-subtitle" class="sheet-sub">Sign in with the email and password you used to create this tree.</p>
 
-      <form id="form-owner-auth" class="modal-form" novalidate>
+      <!-- Auth Tree Form (Email + Password + Forgot Password) -->
+      <form id="form-owner-auth-email" class="modal-form" novalidate>
+        <div class="field-block">
+          <label for="input-owner-email" class="field-label">Email</label>
+          <input
+            type="email"
+            id="input-owner-email"
+            class="studio-input"
+            maxlength="120"
+            autocomplete="email"
+            placeholder="you@example.com"
+            required
+          />
+        </div>
+
+        <div class="field-block">
+          <div class="field-label-inline">
+            <label for="input-owner-password" class="field-label">Password</label>
+            <button type="button" id="btn-owner-forgot" class="inline-text-link">Forgot password?</button>
+          </div>
+          <div class="password-wrap">
+            <input
+              type="password"
+              id="input-owner-password"
+              class="studio-input has-eye"
+              maxlength="128"
+              autocomplete="current-password"
+              placeholder="Your password"
+              required
+            />
+            <button type="button" class="pw-eye-btn" data-toggle-pw="input-owner-password" aria-label="Show password" aria-pressed="false">
+              <svg class="icon-eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <svg class="icon-eye-closed hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.6 10.6 0 0 1 12 19.5C5.8 19.5 2 12 2 12a18.6 18.6 0 0 1 5.06-5.94" />
+                <path d="M9.9 4.24A10.9 10.9 0 0 1 12 4.5c6.2 0 10 7.5 10 7.5a18.5 18.5 0 0 1-2.16 3.19" />
+                <line x1="2" y1="2" x2="22" y2="22" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <span id="owner-email-error" class="field-error hidden"></span>
+
+        <button type="submit" id="btn-verify-owner-email" class="btn btn-pine btn-block btn-lg">
+          Sign in as owner
+        </button>
+      </form>
+
+      <!-- Legacy Tree Form (8-char Owner Code for trees created before Email/Password) -->
+      <form id="form-owner-auth" class="modal-form hidden" novalidate>
         <input
           type="text"
           id="input-owner-code"
@@ -630,6 +814,40 @@
         <span id="owner-auth-error" class="field-error hidden"></span>
         <button type="submit" id="btn-verify-owner" class="btn btn-pine btn-block btn-lg" data-i18n="ownerModal.submit">
           Unlock Owner Mode
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 3b: Forgot / Reset Password (Firebase Auth Email Reset) -->
+  <div id="modal-reset-pw" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reset-pw-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="drawer-close modal-close-pos" data-close-modal="modal-reset-pw" aria-label="Close">&times;</button>
+      <h2 id="reset-pw-title" class="serif-heading">Reset your password</h2>
+      <p class="sheet-sub">Enter the email you used when creating your tree and we'll send you a reset link.</p>
+
+      <form id="form-reset-pw" class="modal-form" novalidate>
+        <div class="field-block">
+          <label for="input-reset-email" class="field-label">Email</label>
+          <input
+            type="email"
+            id="input-reset-email"
+            class="studio-input"
+            maxlength="120"
+            autocomplete="email"
+            placeholder="you@example.com"
+            required
+          />
+        </div>
+
+        <span id="reset-pw-error" class="field-error hidden"></span>
+        <div id="reset-pw-success" class="reset-success-box hidden">
+          Reset link sent! Check your inbox (and spam folder), choose a new password, then sign back in.
+        </div>
+
+        <button type="submit" id="btn-send-reset" class="btn btn-pine btn-block btn-lg">
+          Send reset link
         </button>
       </form>
     </div>

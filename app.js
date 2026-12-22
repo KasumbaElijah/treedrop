@@ -111,7 +111,7 @@ const I18N = {
     "landing.subtitle": "They leave you gifts with a message inside. You open them on December 25.",
     "landing.createBtn": "Create my tree",
     "landing.codeBtnLead": "Already have a tree?",
-    "landing.codeBtnBold": "Enter your code",
+    "landing.codeBtnBold": "Sign in or enter code",
     "landing.donateLead": "Like TreeDrop?",
     "landing.donateBold": "Support me with a donation",
     "footer.support": "Support TreeDrop",
@@ -143,7 +143,7 @@ const I18N = {
     "builder.ornamentCountLabel": "Count",
     "builder.submitBtn": "Create my tree",
     "builder.creating": "Creating your tree...",
-    "builder.freeNote": "Free, no account needed.",
+    "builder.freeNote": "Free · Reset your password anytime by email.",
     "builder.treeOf": "{name}'s Tree",
     "tree.loading": "Loading Christmas tree...",
     "tree.notFoundTitle": "Tree not found",
@@ -180,21 +180,16 @@ const I18N = {
     "share.igCaption": "🎄 Leave me a secret gift under my {app} tree!\n🎁 Code: {code}\n🔒 Opens December 25\n👇 Tap the link:\n{url}",
     "share.waGiftDroppedMsg": "I just placed a secret wrapped gift under your {app} tree! You can open it on December 25 🎄🎁 {url}",
     "codeModal.title": "Open your tree",
-    "codeModal.desc": "Enter a Public Share Code to visit a tree, or include your Owner Code to manage it.",
-    "codeModal.treeCodeLabel": "Tree code",
-    "codeModal.ownerCodeLabel": "Owner code",
-    "codeModal.optional": "Only if it's yours",
-    "codeModal.ownerHint": "You can also enter only your Owner Code above to jump straight to your tree.",
+    "codeModal.desc": "Visit any tree with its share code, or sign in with your email and password to open your own.",
+    "codeModal.treeCodeLabel": "Tree code or link",
+    "codeModal.ownerHint": "Enter a tree's public share code (or a legacy 8-character owner code).",
     "codeModal.placeholder": "ELI-2026",
     "codeModal.submit": "See the tree",
     "codeModal.notFound": "No tree matched that code. Double-check and try again.",
-    "codeModal.ownerInvalid": "Tree found, but that Owner Code didn't match.",
     "codeModal.checking": "Opening...",
     "createdModal.title": "Your tree is ready",
-    "createdModal.subtitle": "Share your public link with friends and keep your Owner Code somewhere safe.",
+    "createdModal.subtitle": "Share your link with friends so they can drop secret gifts under your tree.",
     "createdModal.publicLabel": "Public Share Code",
-    "createdModal.ownerLabel": "Private Owner Access Code",
-    "createdModal.ownerWarning": "Save this code right now. You need it to manage gifts and access Owner Mode from any device.",
     "createdModal.shareWhatsapp": "WhatsApp",
     "createdModal.goToTree": "Go to my tree",
     "ownerModal.title": "Owner access",
@@ -242,8 +237,8 @@ const I18N = {
     "help.a2": "Share your tree link on WhatsApp, X, or Instagram Stories. Anyone with your link can pick a wrapping style and place a gift under your tree — no sign-up required.",
     "help.q3": "When can I open my gifts?",
     "help.a3": "All messages stay sealed until December 25. Before Christmas Day, you can spin your 3D tree, inspect each wrapped box, and see who sent it.",
-    "help.q4": "What is my private Owner Code for?",
-    "help.a4": "Your Owner Code unlocks Owner Mode on any device so you can remove unwanted gifts or preview unlocking before Christmas Day.",
+    "help.q4": "How do I sign in or reset my password?",
+    "help.a4": "Sign in anytime with the email and password you chose when making your tree. If you forget your password, tap 'Forgot password?' to get a reset link by email.",
     "toast.copiedLink": "Tree link copied!",
     "toast.copiedCode": "Code copied!",
     "toast.copiedOwnerCode": "Owner Code copied — keep it safe!",
@@ -268,6 +263,7 @@ const state = {
   stage3d: null,
   isDemoMode: false,
   activeDonateNetwork: "mtn",
+  authUser: null, // Firebase Auth user { uid, email } when signed in
 
   // Active mode: 'landing' | 'tree'
   activeView: "landing",
@@ -1755,6 +1751,70 @@ class LocalDemoStore {
     return this._read()?.trees?.[treeCode] || null;
   }
 
+  async createAuthTree(treeData, uid) {
+    await this.readyPromise;
+    const db = this._read();
+    const code = treeData.publicCode;
+    if (db.trees[code]) throw new Error("TREE_EXISTS");
+    const now = Date.now();
+    db.trees[code] = { ...treeData, ownerUid: uid, ownerUnlocked: false, createdAtMs: now };
+    db.userTrees = db.userTrees || {};
+    db.userTrees[uid] = db.userTrees[uid] || [];
+    db.userTrees[uid].unshift({ publicCode: code, displayName: treeData.displayName, createdAtMs: now });
+    db.gifts[code] = [];
+    db.giftMessages[code] = {};
+    this._write(db);
+    return { publicCode: code };
+  }
+
+  async getUserTrees(uid) {
+    await this.readyPromise;
+    return (this._read()?.userTrees?.[uid] || []).slice();
+  }
+
+  async signUpOrSignIn(email, password) {
+    await this.readyPromise;
+    const db = this._read();
+    db.demoUsers = db.demoUsers || {};
+    const normEmail = email.trim().toLowerCase();
+    const pwHash = await sha256Hex(`demo-pw:${normEmail}:${password}`);
+    const existing = db.demoUsers[normEmail];
+    if (existing) {
+      if (existing.pwHash !== pwHash) {
+        const err = new Error("Wrong password");
+        err.code = "auth/wrong-password";
+        throw err;
+      }
+      return { uid: existing.uid, email: normEmail };
+    }
+    const uid = `demo_uid_${await sha256Hex(normEmail)}`.slice(0, 28);
+    db.demoUsers[normEmail] = { uid, email: normEmail, pwHash };
+    this._write(db);
+    return { uid, email: normEmail };
+  }
+
+  async signInEmail(email, password) {
+    await this.readyPromise;
+    const db = this._read();
+    const normEmail = email.trim().toLowerCase();
+    const existing = db?.demoUsers?.[normEmail];
+    const pwHash = await sha256Hex(`demo-pw:${normEmail}:${password}`);
+    if (!existing || existing.pwHash !== pwHash) {
+      const err = new Error("Invalid credentials");
+      err.code = "auth/invalid-credential";
+      throw err;
+    }
+    return { uid: existing.uid, email: normEmail };
+  }
+
+  async sendPasswordReset(_email) {
+    return true;
+  }
+
+  async signOutUser() {
+    return true;
+  }
+
   async createTree(treeData, ownerCode) {
     await this.readyPromise;
     const db = this._read();
@@ -1788,10 +1848,12 @@ class LocalDemoStore {
     return { publicCode, tokenHash };
   }
 
-  async toggleOwnerUnlock(treeCode, tokenHash, unlocked) {
+  async toggleOwnerUnlock(tree, unlocked, tokenHash) {
     await this.readyPromise;
     const db = this._read();
-    if (!db?.trees?.[treeCode] || db?.ownerTokens?.[treeCode] !== tokenHash) throw new Error("UNAUTHORIZED");
+    const treeCode = tree.publicCode;
+    if (!db?.trees?.[treeCode]) throw new Error("TREE_NOT_FOUND");
+    if (!tree.ownerUid && db?.ownerTokens?.[treeCode] !== tokenHash) throw new Error("UNAUTHORIZED");
     db.trees[treeCode].ownerUnlocked = Boolean(unlocked);
     this._write(db);
     this._emitTree(treeCode);
@@ -1812,10 +1874,11 @@ class LocalDemoStore {
     return giftId;
   }
 
-  async deleteGift(treeCode, giftId, tokenHash) {
+  async deleteGift(tree, giftId, tokenHash) {
     await this.readyPromise;
     const db = this._read();
-    if (db?.ownerTokens?.[treeCode] !== tokenHash) throw new Error("UNAUTHORIZED");
+    const treeCode = tree.publicCode;
+    if (!tree.ownerUid && db?.ownerTokens?.[treeCode] !== tokenHash) throw new Error("UNAUTHORIZED");
     db.gifts[treeCode] = (db.gifts[treeCode] || []).filter((g) => g.id !== giftId);
     if (db.giftMessages?.[treeCode]) delete db.giftMessages[treeCode][giftId];
     this._write(db);
@@ -1843,9 +1906,11 @@ class LocalDemoStore {
 }
 
 class FirestoreStore {
-  constructor(db, fs) {
+  constructor(db, fs, auth, authMod) {
     this.db = db;
     this.fs = fs;
+    this.auth = auth;
+    this.authMod = authMod;
   }
 
   _tsToMs(ts) {
@@ -1853,6 +1918,34 @@ class FirestoreStore {
     if (typeof ts.toMillis === "function") return ts.toMillis();
     if (typeof ts.seconds === "number") return ts.seconds * 1000;
     return Date.now();
+  }
+
+  async signUpOrSignIn(email, password) {
+    const cleanEmail = email.trim();
+    try {
+      const cred = await this.authMod.createUserWithEmailAndPassword(this.auth, cleanEmail, password);
+      return cred.user;
+    } catch (err) {
+      if (err?.code === "auth/email-already-in-use") {
+        // Existing account — try signing in with the entered password automatically
+        const cred = await this.authMod.signInWithEmailAndPassword(this.auth, cleanEmail, password);
+        return cred.user;
+      }
+      throw err;
+    }
+  }
+
+  async signInEmail(email, password) {
+    const cred = await this.authMod.signInWithEmailAndPassword(this.auth, email.trim(), password);
+    return cred.user;
+  }
+
+  async sendPasswordReset(email) {
+    await this.authMod.sendPasswordResetEmail(this.auth, email.trim());
+  }
+
+  async signOutUser() {
+    await this.authMod.signOut(this.auth);
   }
 
   async getTree(treeCode) {
@@ -1868,12 +1961,10 @@ class FirestoreStore {
     }
   }
 
-  async createTree(treeData, ownerCode) {
+  // New Auth Tree Create: exact 2-op batch matching updated firestore.rules
+  async createAuthTree(treeData, uid) {
     const { doc, writeBatch, serverTimestamp } = this.fs;
     const code = treeData.publicCode;
-    const tokenHash = await sha256Hex(`${code}:${ownerCode}`);
-    const globalHash = await sha256Hex(`treedrop:${ownerCode}`);
-
     const batch = writeBatch(this.db);
 
     batch.set(doc(this.db, "trees", code), {
@@ -1886,29 +1977,34 @@ class FirestoreStore {
       topper: treeData.topper,
       ownerUnlocked: false,
       createdAt: serverTimestamp(),
+      ownerUid: uid,
     });
 
-    batch.set(doc(this.db, "trees", code, "ownerTokens", tokenHash), {
-      createdAt: serverTimestamp(),
-      valid: true,
-    });
-
-    batch.set(doc(this.db, "trees", code, "private", "lastAuth"), {
-      tokenHash,
-      action: "create_tree",
-      target: code,
-      actionAt: serverTimestamp(),
-    });
-
-    batch.set(doc(this.db, "ownerLookup", globalHash), {
+    batch.set(doc(this.db, "users", uid, "trees", code), {
       publicCode: code,
+      displayName: treeData.displayName,
       createdAt: serverTimestamp(),
     });
 
     await batch.commit();
-    return { tokenHash };
+    return { publicCode: code };
   }
 
+  async getUserTrees(uid) {
+    const { query, collection, orderBy, getDocs } = this.fs;
+    const q = query(collection(this.db, "users", uid, "trees"), orderBy("createdAt", "desc"));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        publicCode: data.publicCode,
+        displayName: data.displayName,
+        createdAtMs: this._tsToMs(data.createdAt),
+      };
+    });
+  }
+
+  // Legacy Owner Code verification (preserves existing live trees!)
   async verifyOwnerCode(treeCode, ownerCode) {
     if (!isValidTreeCode(treeCode)) return null;
     const tokenHash = await sha256Hex(`${treeCode}:${ownerCode}`);
@@ -1934,8 +2030,16 @@ class FirestoreStore {
     }
   }
 
-  async toggleOwnerUnlock(treeCode, tokenHash, unlocked) {
-    const { doc, writeBatch, serverTimestamp } = this.fs;
+  async toggleOwnerUnlock(tree, unlocked, tokenHash) {
+    const { doc, updateDoc, writeBatch, serverTimestamp } = this.fs;
+    const treeCode = tree.publicCode;
+
+    if (tree.ownerUid) {
+      await updateDoc(doc(this.db, "trees", treeCode), { ownerUnlocked: Boolean(unlocked) });
+      return;
+    }
+
+    // Legacy 2-op batch proof
     const batch = writeBatch(this.db);
     batch.set(doc(this.db, "trees", treeCode, "private", "lastAuth"), {
       tokenHash,
@@ -1966,15 +2070,21 @@ class FirestoreStore {
     return giftRef.id;
   }
 
-  async deleteGift(treeCode, giftId, tokenHash) {
+  async deleteGift(tree, giftId, tokenHash) {
     const { doc, writeBatch, serverTimestamp } = this.fs;
+    const treeCode = tree.publicCode;
     const batch = writeBatch(this.db);
-    batch.set(doc(this.db, "trees", treeCode, "private", "lastAuth"), {
-      tokenHash,
-      action: "delete_gift",
-      target: giftId,
-      actionAt: serverTimestamp(),
-    });
+
+    if (!tree.ownerUid) {
+      // Legacy 3-op batch proof
+      batch.set(doc(this.db, "trees", treeCode, "private", "lastAuth"), {
+        tokenHash,
+        action: "delete_gift",
+        target: giftId,
+        actionAt: serverTimestamp(),
+      });
+    }
+
     batch.delete(doc(this.db, "trees", treeCode, "gifts", giftId));
     batch.delete(doc(this.db, "trees", treeCode, "giftMessages", giftId));
     await batch.commit();
@@ -2032,14 +2142,33 @@ class FirestoreStore {
 async function initDataStore() {
   if (isFirebaseConfigured()) {
     try {
-      const [appMod, fsMod] = await Promise.all([
+      const [appMod, fsMod, authMod] = await Promise.all([
         import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
         import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
+        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js"),
       ]);
       const app = appMod.initializeApp(firebaseConfig);
       const db = fsMod.getFirestore(app);
-      state.store = new FirestoreStore(db, fsMod);
+      const auth = authMod.getAuth(app);
+      state.store = new FirestoreStore(db, fsMod, auth, authMod);
       state.isDemoMode = false;
+
+      // Observe Firebase Auth state & wait briefly for initial persisted session
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        };
+        setTimeout(done, 1500);
+        authMod.onAuthStateChanged(auth, (user) => {
+          state.authUser = user ? { uid: user.uid, email: user.email || "" } : null;
+          syncAuthUi();
+          done();
+        });
+      });
       return;
     } catch (err) {
       console.error("Firebase init failed, using Local Demo Mode:", err);
@@ -2049,6 +2178,62 @@ async function initDataStore() {
   state.store = new LocalDemoStore();
   state.isDemoMode = true;
   document.getElementById("btn-demo-chip")?.classList.remove("hidden");
+}
+
+function isCurrentUserTreeOwner(tree = state.currentTree) {
+  if (!tree) return false;
+  if (tree.ownerUid) {
+    return Boolean(state.authUser && state.authUser.uid === tree.ownerUid);
+  }
+  return Boolean(getOwnerTokenHash(tree.publicCode));
+}
+
+function formatAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/invalid-email") return "Please enter a valid email address.";
+  if (code === "auth/weak-password") return "Password must be at least 6 characters.";
+  if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
+    return "Incorrect email or password.";
+  }
+  if (code === "auth/user-not-found") return "No account found with that email.";
+  if (code === "auth/too-many-requests") return "Too many attempts. Please wait a minute and try again.";
+  if (code === "auth/operation-not-allowed") {
+    return "Email/Password sign-in is not enabled yet in Firebase Authentication.";
+  }
+  return err?.message || t("toast.errorGeneric");
+}
+
+function syncAuthUi() {
+  const signedInBar = document.getElementById("builder-signed-in-bar");
+  const signedInEmail = document.getElementById("builder-signed-in-email");
+  const credsGroup = document.getElementById("builder-credentials-group");
+
+  if (state.authUser) {
+    signedInBar?.classList.remove("hidden");
+    credsGroup?.classList.add("hidden");
+    if (signedInEmail) signedInEmail.textContent = state.authUser.email || "Signed in";
+  } else {
+    signedInBar?.classList.add("hidden");
+    credsGroup?.classList.remove("hidden");
+  }
+
+  if (state.currentTree) {
+    renderTreeHud();
+    renderGiftsListDrawer();
+    updateCountdownUI();
+  }
+}
+
+function resetPasswordVisibility(container) {
+  const root = container || document;
+  root.querySelectorAll(".pw-eye-btn[data-toggle-pw]").forEach((btn) => {
+    const input = document.getElementById(btn.dataset.togglePw);
+    if (input) input.type = "password";
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-label", "Show password");
+    btn.querySelector(".icon-eye-open")?.classList.remove("hidden");
+    btn.querySelector(".icon-eye-closed")?.classList.add("hidden");
+  });
 }
 
 /* ============================================================================
@@ -2181,6 +2366,10 @@ function openBuilderDrawer() {
   state.stage3d?.updateTree(state.builder);
   state.stage3d?.updateGifts(LANDING_SAMPLE_GIFTS, { interactive: false });
   updateBuilderLabels();
+  syncAuthUi();
+  document.getElementById("builder-auth-error-row")?.classList.add("hidden");
+  document.getElementById("builder-name-error")?.classList.add("hidden");
+  resetPasswordVisibility(document.getElementById("drawer-builder"));
   openDrawer("drawer-builder");
   setTimeout(() => document.getElementById("input-display-name")?.focus(), 80);
 }
@@ -2327,8 +2516,24 @@ function bindRadioGroup(containerId, onSelect) {
 async function handleCreateTreeSubmit(e) {
   e.preventDefault();
   const nameInput = document.getElementById("input-display-name");
+  const emailInput = document.getElementById("input-builder-email");
+  const pwInput = document.getElementById("input-builder-password");
+  const confirmInput = document.getElementById("input-builder-confirm");
   const errEl = document.getElementById("builder-name-error");
+  const authErrRow = document.getElementById("builder-auth-error-row");
+  const authErrEl = document.getElementById("builder-auth-error");
+  const builderForgotBtn = document.getElementById("btn-builder-forgot");
   const submitBtn = document.getElementById("btn-create-submit");
+
+  const showAuthErr = (msg, showForgot = false) => {
+    if (authErrEl) authErrEl.textContent = msg;
+    authErrRow?.classList.remove("hidden");
+    builderForgotBtn?.classList.toggle("hidden", !showForgot);
+  };
+
+  errEl?.classList.add("hidden");
+  authErrRow?.classList.add("hidden");
+  builderForgotBtn?.classList.add("hidden");
 
   const displayName = (nameInput?.value || "").trim().slice(0, CONFIG.maxDisplayNameLength);
   if (!displayName) {
@@ -2339,13 +2544,41 @@ async function handleCreateTreeSubmit(e) {
     nameInput?.focus();
     return;
   }
-  errEl?.classList.add("hidden");
+
+  let activeUser = state.authUser;
+  const emailVal = (emailInput?.value || "").trim();
+  const pwVal = pwInput?.value || "";
+  const confirmVal = confirmInput?.value || "";
+
+  if (!activeUser) {
+    if (!emailVal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+      showAuthErr("Please enter a valid email address.");
+      emailInput?.focus();
+      return;
+    }
+    if (pwVal.length < 6) {
+      showAuthErr("Password must be at least 6 characters.");
+      pwInput?.focus();
+      return;
+    }
+    if (pwVal !== confirmVal) {
+      showAuthErr("Passwords don't match. Please double-check.");
+      confirmInput?.focus();
+      return;
+    }
+  }
 
   const prevLabel = submitBtn.textContent;
   submitBtn.disabled = true;
   submitBtn.textContent = t("builder.creating");
 
   try {
+    if (!activeUser) {
+      activeUser = await state.store.signUpOrSignIn(emailVal, pwVal);
+      state.authUser = { uid: activeUser.uid, email: activeUser.email || emailVal };
+      syncAuthUi();
+    }
+
     let publicCode = "";
     for (let attempt = 0; attempt < 6; attempt++) {
       const candidate = buildCandidatePublicCode(displayName, attempt);
@@ -2357,7 +2590,6 @@ async function handleCreateTreeSubmit(e) {
     }
     if (!publicCode) publicCode = `TREE-${randomFromAlphabet(6)}`;
 
-    const ownerCode = generateOwnerCode();
     const treePayload = {
       publicCode,
       displayName,
@@ -2368,24 +2600,34 @@ async function handleCreateTreeSubmit(e) {
       topper: sanitizeEnum(state.builder.topper, VALID_TOPPERS, "gold-star"),
     };
 
-    const { tokenHash } = await state.store.createTree(treePayload, ownerCode);
-    saveOwnerSession(publicCode, tokenHash);
+    await state.store.createAuthTree(treePayload, activeUser.uid);
+
+    // Clear password fields from DOM after creation
+    if (pwInput) pwInput.value = "";
+    if (confirmInput) confirmInput.value = "";
 
     state.createdResult = {
       publicCode,
-      ownerCode,
+      ownerEmail: state.authUser?.email || emailVal,
       displayName,
       url: getTreeUrl(publicCode),
     };
 
     document.getElementById("created-public-code").textContent = publicCode;
-    document.getElementById("created-owner-code").textContent = ownerCode;
+    const ownerEmailEl = document.getElementById("created-owner-email");
+    if (ownerEmailEl) ownerEmailEl.textContent = state.createdResult.ownerEmail;
 
     closeAllDrawers();
     openModal("modal-created");
   } catch (err) {
     console.error("Create tree error:", err);
-    showToast(t("toast.errorGeneric"), "error");
+    if (err?.code === "auth/wrong-password" || err?.code === "auth/invalid-credential") {
+      showAuthErr("That email already has an account. Enter its password or reset it.", true);
+    } else if (err?.code && String(err.code).startsWith("auth/")) {
+      showAuthErr(formatAuthError(err), false);
+    } else {
+      showToast(t("toast.errorGeneric"), "error");
+    }
   } finally {
     submitBtn.disabled = false;
     submitBtn.textContent = prevLabel;
@@ -2506,7 +2748,7 @@ function renderTreeHud() {
     countEl.textContent = count === 1 ? t("tree.giftCountSingle") : t("tree.giftCountPlural", { count });
   }
 
-  const isOwner = Boolean(getOwnerTokenHash(tree.publicCode));
+  const isOwner = isCurrentUserTreeOwner(tree);
   ownerBtn?.classList.toggle("owner-on", isOwner);
   if (ownerBtnLabel) {
     ownerBtnLabel.textContent = isOwner ? t("tree.ownerActiveBtn") : t("tree.imOwner");
@@ -2523,13 +2765,23 @@ function renderGiftsListDrawer() {
   const toolbar = document.getElementById("owner-toolbar");
   const modToggle = document.getElementById("toggle-owner-moderate");
   const unlockToggle = document.getElementById("toggle-owner-unlock");
+  const unlockDescEl = document.querySelector('[data-i18n="owner.previewUnlockDesc"]');
 
-  const isOwner = Boolean(getOwnerTokenHash(tree.publicCode));
+  const isOwner = isCurrentUserTreeOwner(tree);
   const unlocked = isTreeCurrentlyUnlocked();
 
   toolbar?.classList.toggle("hidden", !isOwner);
   if (modToggle) modToggle.checked = state.moderationMode;
-  if (unlockToggle) unlockToggle.checked = Boolean(tree.ownerUnlocked || state.localPreviewUnlock);
+  if (unlockToggle) {
+    unlockToggle.checked = tree.ownerUid
+      ? Boolean(state.localPreviewUnlock)
+      : Boolean(tree.ownerUnlocked || state.localPreviewUnlock);
+  }
+  if (unlockDescEl) {
+    unlockDescEl.textContent = tree.ownerUid
+      ? "Preview and read your gifts privately before Dec 25 (visitors still see them locked)."
+      : t("owner.previewUnlockDesc");
+  }
 
   const count = state.currentGifts.length;
   if (subEl) {
@@ -2868,17 +3120,87 @@ function extractTreeCodeFromInput(raw) {
   return normalizeCode(trimmed);
 }
 
+function setCodeModalTab(tab) {
+  const isSignIn = tab === "signin";
+  document.getElementById("form-enter-code")?.classList.toggle("hidden", isSignIn);
+  document.getElementById("form-owner-signin-modal")?.classList.toggle("hidden", !isSignIn);
+  document.querySelectorAll(".momo-tab[data-code-tab]").forEach((btn) => {
+    const active = btn.dataset.codeTab === tab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  document.getElementById("code-modal-error")?.classList.add("hidden");
+  document.getElementById("signin-modal-error")?.classList.add("hidden");
+  document.getElementById("owner-trees-picker")?.classList.add("hidden");
+  const focusEl = isSignIn
+    ? document.getElementById("input-signin-email")
+    : document.getElementById("input-access-code");
+  if (focusEl && !document.getElementById("modal-code")?.classList.contains("hidden")) {
+    setTimeout(() => focusEl.focus(), 20);
+  }
+}
+
+function openResetPasswordModal(prefillEmail = "") {
+  closeAllModals();
+  const emailInput = document.getElementById("input-reset-email");
+  const errEl = document.getElementById("reset-pw-error");
+  const okEl = document.getElementById("reset-pw-success");
+  const btn = document.getElementById("btn-send-reset");
+  if (emailInput) emailInput.value = prefillEmail.trim();
+  errEl?.classList.add("hidden");
+  okEl?.classList.add("hidden");
+  if (btn) btn.disabled = false;
+  openModal("modal-reset-pw");
+}
+
+async function handleResetPasswordSubmit(e) {
+  e.preventDefault();
+  const emailInput = document.getElementById("input-reset-email");
+  const errEl = document.getElementById("reset-pw-error");
+  const okEl = document.getElementById("reset-pw-success");
+  const btn = document.getElementById("btn-send-reset");
+
+  const email = (emailInput?.value || "").trim();
+  errEl?.classList.add("hidden");
+  okEl?.classList.add("hidden");
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (errEl) {
+      errEl.textContent = "Please enter a valid email address.";
+      errEl.classList.remove("hidden");
+    }
+    emailInput?.focus();
+    return;
+  }
+
+  const prevLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Sending...";
+
+  try {
+    await state.store.sendPasswordReset(email);
+    okEl?.classList.remove("hidden");
+    showToast("Password reset link sent!", "success");
+  } catch (err) {
+    console.error("Reset password failed:", err);
+    if (errEl) {
+      errEl.textContent = formatAuthError(err);
+      errEl.classList.remove("hidden");
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevLabel;
+  }
+}
+
 async function handleEnterCodeSubmit(e) {
   e.preventDefault();
   const codeInput = document.getElementById("input-access-code");
-  const ownerInput = document.getElementById("input-access-owner-code");
   const errEl = document.getElementById("code-modal-error");
   const submitBtn = document.getElementById("btn-submit-code");
 
   const primaryRaw = extractTreeCodeFromInput(codeInput?.value);
-  const optionalOwnerRaw = normalizeCode(ownerInput?.value).replace(/-/g, "");
-
-  if (!primaryRaw && !optionalOwnerRaw) {
+  if (!primaryRaw) {
     if (errEl) {
       errEl.textContent = t("codeModal.notFound");
       errEl.classList.remove("hidden");
@@ -2892,32 +3214,20 @@ async function handleEnterCodeSubmit(e) {
   submitBtn.textContent = t("codeModal.checking");
 
   try {
-    // Case A: User entered a Public Tree Code in field 1
-    if (primaryRaw && isValidTreeCode(primaryRaw)) {
+    // 1. Public Share Code
+    if (isValidTreeCode(primaryRaw)) {
       const tree = await state.store.getTree(primaryRaw);
       if (tree) {
-        if (optionalOwnerRaw) {
-          const tokenHash = await state.store.verifyOwnerCode(tree.publicCode, optionalOwnerRaw);
-          if (!tokenHash) {
-            if (errEl) {
-              errEl.textContent = t("codeModal.ownerInvalid");
-              errEl.classList.remove("hidden");
-            }
-            return;
-          }
-          saveOwnerSession(tree.publicCode, tokenHash);
-          showToast(t("toast.ownerUnlocked"), "success");
-        }
         closeModal("modal-code");
         navigateToTree(tree.publicCode);
         return;
       }
     }
 
-    // Case B: User entered an Owner Code directly in either field
-    const ownerCandidate = optionalOwnerRaw || primaryRaw.replace(/-/g, "");
-    if (ownerCandidate) {
-      const ownerHit = await state.store.lookupByOwnerCode(ownerCandidate);
+    // 2. Legacy 8-char Owner Code lookup (preserves existing live trees)
+    const legacyCandidate = primaryRaw.replace(/-/g, "");
+    if (legacyCandidate) {
+      const ownerHit = await state.store.lookupByOwnerCode(legacyCandidate);
       if (ownerHit) {
         saveOwnerSession(ownerHit.publicCode, ownerHit.tokenHash);
         closeModal("modal-code");
@@ -2934,6 +3244,142 @@ async function handleEnterCodeSubmit(e) {
   } catch (err) {
     console.error("Code lookup failed:", err);
     showToast(t("toast.errorGeneric"), "error");
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = prevLabel;
+  }
+}
+
+async function handleOwnerSigninModalSubmit(e) {
+  e.preventDefault();
+  const emailInput = document.getElementById("input-signin-email");
+  const pwInput = document.getElementById("input-signin-password");
+  const errEl = document.getElementById("signin-modal-error");
+  const picker = document.getElementById("owner-trees-picker");
+  const listEl = document.getElementById("owner-trees-list");
+  const submitBtn = document.getElementById("btn-submit-signin");
+
+  const email = (emailInput?.value || "").trim();
+  const password = pwInput?.value || "";
+  errEl?.classList.add("hidden");
+  picker?.classList.add("hidden");
+
+  if (!email || !password) {
+    if (errEl) {
+      errEl.textContent = "Please enter your email and password.";
+      errEl.classList.remove("hidden");
+    }
+    return;
+  }
+
+  const prevLabel = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Signing in...";
+
+  try {
+    const user = await state.store.signInEmail(email, password);
+    state.authUser = { uid: user.uid, email: user.email || email };
+    syncAuthUi();
+
+    const trees = await state.store.getUserTrees(user.uid);
+    if (!trees.length) {
+      if (errEl) {
+        errEl.textContent = "Signed in, but no trees were found on this account yet.";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+
+    if (trees.length === 1) {
+      closeModal("modal-code");
+      showToast(t("toast.ownerUnlocked"), "success");
+      navigateToTree(trees[0].publicCode);
+      return;
+    }
+
+    // Multiple trees: let owner pick which tree to open
+    if (listEl && picker) {
+      listEl.innerHTML = "";
+      trees.forEach((tr) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "owner-tree-item";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = t("builder.treeOf", { name: tr.displayName });
+        const codeEl = document.createElement("code");
+        codeEl.textContent = tr.publicCode;
+        btn.appendChild(nameSpan);
+        btn.appendChild(codeEl);
+        btn.addEventListener("click", () => {
+          closeModal("modal-code");
+          navigateToTree(tr.publicCode);
+        });
+        listEl.appendChild(btn);
+      });
+      picker.classList.remove("hidden");
+    }
+  } catch (err) {
+    console.error("Owner sign-in failed:", err);
+    if (errEl) {
+      errEl.textContent = formatAuthError(err);
+      errEl.classList.remove("hidden");
+    }
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = prevLabel;
+  }
+}
+
+async function handleOwnerAuthEmailSubmit(e) {
+  e.preventDefault();
+  const tree = state.currentTree;
+  if (!tree) return;
+
+  const emailInput = document.getElementById("input-owner-email");
+  const pwInput = document.getElementById("input-owner-password");
+  const errEl = document.getElementById("owner-email-error");
+  const submitBtn = document.getElementById("btn-verify-owner-email");
+
+  const email = (emailInput?.value || "").trim();
+  const password = pwInput?.value || "";
+  errEl?.classList.add("hidden");
+
+  if (!email || !password) {
+    if (errEl) {
+      errEl.textContent = "Please enter your email and password.";
+      errEl.classList.remove("hidden");
+    }
+    return;
+  }
+
+  const prevLabel = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Signing in...";
+
+  try {
+    const user = await state.store.signInEmail(email, password);
+    state.authUser = { uid: user.uid, email: user.email || email };
+    syncAuthUi();
+
+    if (tree.ownerUid && user.uid !== tree.ownerUid) {
+      if (errEl) {
+        errEl.textContent = "Signed in, but this account is not the owner of this tree.";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+
+    closeModal("modal-owner-auth");
+    renderTreeHud();
+    renderGiftsListDrawer();
+    openDrawer("drawer-gifts-list");
+    showToast(t("toast.ownerUnlocked"), "success");
+  } catch (err) {
+    console.error("Owner email sign-in failed:", err);
+    if (errEl) {
+      errEl.textContent = formatAuthError(err);
+      errEl.classList.remove("hidden");
+    }
   } finally {
     submitBtn.disabled = false;
     submitBtn.textContent = prevLabel;
@@ -3000,15 +3446,14 @@ function promptDeleteGift(gift) {
 async function confirmDeleteGift() {
   const gift = state.pendingDeleteGift;
   const tree = state.currentTree;
-  if (!gift || !tree) return;
+  if (!gift || !tree || !isCurrentUserTreeOwner(tree)) return;
   const tokenHash = getOwnerTokenHash(tree.publicCode);
-  if (!tokenHash) return;
 
   const btn = document.getElementById("btn-confirm-delete");
   if (btn) btn.disabled = true;
 
   try {
-    await state.store.deleteGift(tree.publicCode, gift.id, tokenHash);
+    await state.store.deleteGift(tree, gift.id, tokenHash);
     state.pendingDeleteGift = null;
     closeModal("modal-delete-gift");
     showToast(t("toast.giftDeleted"), "success");
@@ -3022,7 +3467,18 @@ async function confirmDeleteGift() {
 
 async function handleOwnerUnlockToggle(checked) {
   const tree = state.currentTree;
-  if (!tree) return;
+  if (!tree || !isCurrentUserTreeOwner(tree)) return;
+
+  // Auth owners can privately preview messages via isTreeOwnerByAuth without exposing them to visitors!
+  if (tree.ownerUid) {
+    state.localPreviewUnlock = checked;
+    updateCountdownUI();
+    renderGiftsListDrawer();
+    showToast(checked ? t("toast.earlyUnlockOn") : t("toast.earlyUnlockOff"), "success");
+    return;
+  }
+
+  // Legacy tree fallback: toggle ownerUnlocked on tree doc via atomic batch proof
   const tokenHash = getOwnerTokenHash(tree.publicCode);
   if (!tokenHash) return;
 
@@ -3030,7 +3486,7 @@ async function handleOwnerUnlockToggle(checked) {
   if (toggleEl) toggleEl.disabled = true;
 
   try {
-    await state.store.toggleOwnerUnlock(tree.publicCode, tokenHash, checked);
+    await state.store.toggleOwnerUnlock(tree, checked, tokenHash);
     state.localPreviewUnlock = checked;
     updateCountdownUI();
     renderGiftsListDrawer();
@@ -3091,7 +3547,7 @@ function renderDonateNetwork() {
   if (ussdCodeEl) ussdCodeEl.textContent = net.ussd;
   if (ussdLink) ussdLink.href = `tel:${encodeURIComponent(net.ussd)}`;
 
-  document.querySelectorAll(".momo-tab").forEach((btn) => {
+  document.querySelectorAll(".momo-tab[data-network]").forEach((btn) => {
     const active = btn.dataset.network === key;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
@@ -3149,12 +3605,62 @@ function bindEvents() {
   document.getElementById("btn-go-create")?.addEventListener("click", openBuilderDrawer);
   document.getElementById("btn-open-code-modal")?.addEventListener("click", () => {
     const c1 = document.getElementById("input-access-code");
-    const c2 = document.getElementById("input-access-owner-code");
+    const e1 = document.getElementById("input-signin-email");
+    const p1 = document.getElementById("input-signin-password");
     if (c1) c1.value = "";
-    if (c2) c2.value = "";
-    document.getElementById("code-modal-error")?.classList.add("hidden");
+    if (e1) e1.value = state.authUser?.email || "";
+    if (p1) p1.value = "";
+    setCodeModalTab("code");
+    resetPasswordVisibility(document.getElementById("modal-code"));
     openModal("modal-code");
   });
+
+  // Open-tree modal tabs (Tree code | Owner sign in)
+  document.querySelectorAll(".momo-tab[data-code-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setCodeModalTab(btn.dataset.codeTab);
+    });
+  });
+
+  // Password Show/Hide eye buttons across all forms
+  document.querySelectorAll(".pw-eye-btn[data-toggle-pw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = document.getElementById(btn.dataset.togglePw);
+      if (!input) return;
+      const showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      btn.setAttribute("aria-pressed", String(!showing));
+      btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+      btn.querySelector(".icon-eye-open")?.classList.toggle("hidden", !showing);
+      btn.querySelector(".icon-eye-closed")?.classList.toggle("hidden", showing);
+      input.focus();
+    });
+  });
+
+  // Builder switch-account & forgot-password triggers
+  document.getElementById("btn-builder-switch-account")?.addEventListener("click", async () => {
+    await state.store?.signOutUser?.();
+    state.authUser = null;
+    syncAuthUi();
+    document.getElementById("input-builder-email")?.focus();
+  });
+
+  document.getElementById("btn-builder-forgot")?.addEventListener("click", () => {
+    const email = document.getElementById("input-builder-email")?.value || "";
+    openResetPasswordModal(email);
+  });
+
+  document.getElementById("btn-signin-forgot")?.addEventListener("click", () => {
+    const email = document.getElementById("input-signin-email")?.value || "";
+    openResetPasswordModal(email);
+  });
+
+  document.getElementById("btn-owner-forgot")?.addEventListener("click", () => {
+    const email = document.getElementById("input-owner-email")?.value || "";
+    openResetPasswordModal(email);
+  });
+
+  document.getElementById("form-reset-pw")?.addEventListener("submit", handleResetPasswordSubmit);
 
   // Donation modal triggers & MTN / Airtel network switcher
   document.getElementById("btn-open-donate-landing")?.addEventListener("click", () => openModal("modal-donate"));
@@ -3162,7 +3668,7 @@ function bindEvents() {
     el.addEventListener("click", () => openModal("modal-donate"));
   });
 
-  document.querySelectorAll(".momo-tab").forEach((btn) => {
+  document.querySelectorAll(".momo-tab[data-network]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeDonateNetwork = btn.dataset.network === "airtel" ? "airtel" : "mtn";
       renderDonateNetwork();
@@ -3228,9 +3734,6 @@ function bindEvents() {
   document.getElementById("btn-created-copy-public")?.addEventListener("click", () => {
     if (state.createdResult) copyText(state.createdResult.publicCode, t("toast.copiedCode"));
   });
-  document.getElementById("btn-created-copy-owner")?.addEventListener("click", () => {
-    if (state.createdResult) copyText(state.createdResult.ownerCode, t("toast.copiedOwnerCode"));
-  });
   document.getElementById("btn-created-copy-link")?.addEventListener("click", () => {
     if (state.createdResult) copyText(state.createdResult.url, t("toast.copiedLink"));
   });
@@ -3247,10 +3750,15 @@ function bindEvents() {
 
   // Code lookup & Owner auth
   document.getElementById("form-enter-code")?.addEventListener("submit", handleEnterCodeSubmit);
+  document.getElementById("form-owner-signin-modal")?.addEventListener("submit", handleOwnerSigninModalSubmit);
+  document.getElementById("form-owner-auth-email")?.addEventListener("submit", handleOwnerAuthEmailSubmit);
   document.getElementById("form-owner-auth")?.addEventListener("submit", handleOwnerAuthSubmit);
 
   // Tree view actions
-  document.getElementById("btn-nf-code")?.addEventListener("click", () => openModal("modal-code"));
+  document.getElementById("btn-nf-code")?.addEventListener("click", () => {
+    setCodeModalTab("code");
+    openModal("modal-code");
+  });
   document.getElementById("btn-nf-create")?.addEventListener("click", () => {
     navigateToLanding(true);
     openBuilderDrawer();
@@ -3273,21 +3781,50 @@ function bindEvents() {
   });
 
   document.getElementById("btn-owner-access")?.addEventListener("click", () => {
-    if (!state.currentTree) return;
-    if (getOwnerTokenHash(state.currentTree.publicCode)) {
+    const tree = state.currentTree;
+    if (!tree) return;
+    if (isCurrentUserTreeOwner(tree)) {
       renderGiftsListDrawer();
       openDrawer("drawer-gifts-list");
       return;
     }
-    const inp = document.getElementById("input-owner-code");
-    if (inp) inp.value = "";
-    document.getElementById("owner-auth-error")?.classList.add("hidden");
+
+    const emailForm = document.getElementById("form-owner-auth-email");
+    const legacyForm = document.getElementById("form-owner-auth");
+    const subEl = document.getElementById("owner-auth-subtitle");
+
+    if (tree.ownerUid) {
+      // New Auth tree -> Email & Password (+ Forgot Password)
+      emailForm?.classList.remove("hidden");
+      legacyForm?.classList.add("hidden");
+      if (subEl) subEl.textContent = "Sign in with the email and password you used to create this tree.";
+      const eInp = document.getElementById("input-owner-email");
+      const pInp = document.getElementById("input-owner-password");
+      if (eInp) eInp.value = state.authUser?.email || "";
+      if (pInp) pInp.value = "";
+      document.getElementById("owner-email-error")?.classList.add("hidden");
+      resetPasswordVisibility(emailForm);
+    } else {
+      // Existing live legacy tree -> Classic Owner Code
+      emailForm?.classList.add("hidden");
+      legacyForm?.classList.remove("hidden");
+      if (subEl) subEl.textContent = t("ownerModal.desc");
+      const inp = document.getElementById("input-owner-code");
+      if (inp) inp.value = "";
+      document.getElementById("owner-auth-error")?.classList.add("hidden");
+    }
     openModal("modal-owner-auth");
   });
 
-  document.getElementById("btn-owner-exit")?.addEventListener("click", () => {
-    if (!state.currentTree) return;
-    clearOwnerSession(state.currentTree.publicCode);
+  document.getElementById("btn-owner-exit")?.addEventListener("click", async () => {
+    const tree = state.currentTree;
+    if (!tree) return;
+    if (tree.ownerUid) {
+      await state.store?.signOutUser?.();
+      state.authUser = null;
+    } else {
+      clearOwnerSession(tree.publicCode);
+    }
     state.moderationMode = false;
     state.localPreviewUnlock = false;
     renderTreeHud();

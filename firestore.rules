@@ -1,31 +1,41 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model — TreeDrop (No Firebase Auth, Two-Code Model)
+// Assumed Data Model — TreeDrop (Dual Ownership: Firebase Auth + Legacy Two-Code)
 // ===============================================================
 //
-// TreeDrop is a pure-static virtual Christmas tree web app hosted on GitHub Pages
-// without Firebase Authentication. Authorization uses a two-code model:
-//   - Public Share Code (`treeCode`): uppercase code shared with friends to view
-//     the tree and drop wrapped gifts.
-//   - Private Owner Access Code (`ownerCode`): high-entropy secret held only by
-//     the tree owner, hashed client-side with SHA-256 into:
-//       * tokenHash  = sha256(treeCode + ':' + ownerCode)
-//       * globalHash = sha256('treedrop:' + ownerCode)
+// TreeDrop is a pure-static virtual Christmas tree web app hosted on GitHub Pages.
+// It supports two ownership models with 100% backward compatibility for live
+// legacy trees:
+//   1. Firebase Auth (Email/Password) Ownership — for all new trees:
+//      - `trees/{treeCode}` includes an immutable `ownerUid` matching `request.auth.uid`.
+//      - Owner email is NEVER stored in Firestore (kept strictly in Firebase Auth).
+//      - Private user index at `users/{uid}/trees/{treeCode}` enables "Sign in to
+//        open my tree" from any device without leaking ownership or PII.
+//   2. Legacy Two-Code Model — preserved for existing live production trees
+//      (which have no `ownerUid` field):
+//      - Public Share Code (`treeCode`): shared with friends to view the tree and
+//        drop wrapped gifts.
+//      - Private Owner Access Code (`ownerCode`): high-entropy secret held only by
+//        the tree owner, hashed client-side with SHA-256 into:
+//          * tokenHash  = sha256(treeCode + ':' + ownerCode)
+//          * globalHash = sha256('treedrop:' + ownerCode)
 //
 // IMPORTANT TIME-LOCK NOTE:
 //   `timestamp.date(2026, 12, 25)` evaluates to `2026-12-25T00:00:00Z` (UTC midnight),
 //   NOT the viewer's local timezone midnight.
 //
-// IMPORTANT EARLY-UNLOCK NOTE:
-//   Setting `trees/{treeCode}.ownerUnlocked = true` makes `giftMessages` readable
-//   to anyone who has the tree's Public Share Code until `ownerUnlocked` is set
-//   back to `false` (or until Christmas UTC arrives).
+// IMPORTANT EARLY-UNLOCK & PRIVATE-PREVIEW NOTE:
+//   - Authenticated owners of Auth trees can privately read `giftMessages` before
+//     Dec 25 UTC without setting `ownerUnlocked = true`.
+//   - Setting `trees/{treeCode}.ownerUnlocked = true` makes `giftMessages` readable
+//     to anyone who has the tree's Public Share Code until `ownerUnlocked` is set
+//     back to `false` (or until Christmas UTC arrives).
 //
 // ---------------------------------------------------------------
 // Collection: trees
 // Document ID: {treeCode} (3-24 chars, ^[A-Z0-9-]+$)
-// Fields:
+// Fields (Legacy: exact 9 fields; Auth: exact 10 fields including `ownerUid`):
 //   - publicCode: string (required, immutable, must equal treeCode)
 //   - displayName: string (required, immutable, 1-40 chars, non-blank)
 //   - treeStyle: string (required, immutable, enum: 'classic-pine' | 'frosted-white' | 'emerald' | 'dark-spruce')
@@ -33,31 +43,20 @@ rules_version = '2';
 //   - ornamentStyle: string (required, immutable, enum: 'baubles' | 'stars' | 'candy' | 'minimal')
 //   - ornamentCount: int (required, immutable, 4..24)
 //   - topper: string (required, immutable, enum: 'gold-star' | 'silver-star' | 'red-bow' | 'glowing-angel')
-//   - ownerUnlocked: bool (required, must be false on create; owner-mutable via atomic lastAuth batch)
+//   - ownerUnlocked: bool (required, must be false on create; owner-mutable only)
 //   - createdAt: timestamp (required, immutable, must equal request.time on create)
+//   - ownerUid: string (Auth trees only; required on Auth trees, immutable, 1-128 chars, non-blank, must equal request.auth.uid on create)
 //
-// Collection: trees/{treeCode}/ownerTokens
-// Document ID: {tokenHash} (64-char lowercase hex SHA-256 of `treeCode + ':' + ownerCode`)
-// Fields:
-//   - createdAt: timestamp (required, immutable, must equal request.time)
-//   - valid: bool (required, immutable, must be true)
-//
-// Collection: ownerLookup
-// Document ID: {globalHash} (64-char lowercase hex SHA-256 of `'treedrop:' + ownerCode`)
-// Fields:
-//   - publicCode: string (required, immutable, valid treeCode created atomically in same batch)
-//   - createdAt: timestamp (required, immutable, must equal request.time)
-//
-// Document: trees/{treeCode}/private/lastAuth  (WRITE-ONLY PROOF — NEVER READABLE)
-// Fields:
-//   - tokenHash: string (required, 64-char lowercase hex matching an existing/atomic ownerToken)
-//   - action: string (required, enum: 'create_tree' | 'toggle_unlock' | 'delete_gift')
-//   - target: string (required, treeCode for 'create_tree'/'toggle_unlock', giftId for 'delete_gift')
-//   - actionAt: timestamp (required, must equal request.time)
+// Collection: users/{uid}/trees  (PRIVATE TO OWNER `uid` ONLY)
+// Document ID: {treeCode} (3-24 chars, ^[A-Z0-9-]+$)
+// Fields (exact 3 fields):
+//   - publicCode: string (required, immutable, must equal treeCode)
+//   - displayName: string (required, immutable, 1-40 chars, non-blank)
+//   - createdAt: timestamp (required, immutable, must equal request.time on create)
 //
 // Collection: trees/{treeCode}/gifts
 // Document ID: {giftId} (1-64 chars, ^[A-Za-z0-9_-]+$)
-// Fields:
+// Fields (exact 5 fields):
 //   - senderName: string (required, immutable, 1-40 chars, non-blank)
 //   - pattern: string (required, immutable, enum: 'solid' | 'stripes' | 'polka' | 'plaid')
 //   - boxColor: string (required, immutable, ^#[0-9A-Fa-f]{6}$)
@@ -66,8 +65,27 @@ rules_version = '2';
 //
 // Collection: trees/{treeCode}/giftMessages
 // Document ID: {giftId} (must match corresponding document in trees/{treeCode}/gifts/{giftId})
-// Fields:
+// Fields (exact 2 fields):
 //   - message: string (required, immutable, 1-280 chars, non-blank)
+//   - createdAt: timestamp (required, immutable, must equal request.time)
+//
+// Collection: trees/{treeCode}/ownerTokens  (LEGACY TWO-CODE TREES ONLY)
+// Document ID: {tokenHash} (64-char lowercase hex SHA-256 of `treeCode + ':' + ownerCode`)
+// Fields (exact 2 fields):
+//   - createdAt: timestamp (required, immutable, must equal request.time)
+//   - valid: bool (required, immutable, must be true)
+//
+// Document: trees/{treeCode}/private/lastAuth  (LEGACY WRITE-ONLY PROOF — NEVER READABLE)
+// Fields (exact 4 fields):
+//   - tokenHash: string (required, 64-char lowercase hex matching an existing/atomic ownerToken)
+//   - action: string (required, enum: 'create_tree' | 'toggle_unlock' | 'delete_gift')
+//   - target: string (required, treeCode for 'create_tree'/'toggle_unlock', giftId for 'delete_gift')
+//   - actionAt: timestamp (required, must equal request.time)
+//
+// Collection: ownerLookup  (LEGACY GLOBAL OWNER-CODE LOOKUP)
+// Document ID: {globalHash} (64-char lowercase hex SHA-256 of `'treedrop:' + ownerCode`)
+// Fields (exact 2 fields):
+//   - publicCode: string (required, immutable, valid legacy treeCode created atomically in same batch)
 //   - createdAt: timestamp (required, immutable, must equal request.time)
 //
 // ===============================================================
@@ -78,6 +96,15 @@ service cloud.firestore {
     // ===============================================================
     // Helper Functions
     // ===============================================================
+
+    // Authentication & user-ownership checks
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
 
     // Strict schema checks
     function hasOnlyAllowedFields(data, fields) {
@@ -95,6 +122,21 @@ service cloud.firestore {
     // Ensure specified fields are not modified on update
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Verify ownerUid matches authenticated caller on create
+    function uidUnchanged() {
+      return isAuthenticated() &&
+             ('ownerUid' in request.resource.data) &&
+             request.resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Ensure ownerUid is never added, removed, or modified on update
+    function uidNotModified() {
+      return (!('ownerUid' in resource.data) && !('ownerUid' in request.resource.data)) ||
+             (('ownerUid' in resource.data) &&
+              ('ownerUid' in request.resource.data) &&
+              request.resource.data.ownerUid == resource.data.ownerUid);
     }
 
     // Validate a non-blank string within [minLen, maxLen]
@@ -156,7 +198,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/trees/$(treeCode)/giftMessages/$(giftId);
     }
 
-    // Verify that `private/lastAuth` matches expected action, target, and batch timestamp
+    // Check if the authenticated caller owns the specified Auth tree
+    function isTreeOwnerByAuth(treeCode) {
+      return isAuthenticated() &&
+             exists(treePath(treeCode)) &&
+             ('ownerUid' in get(treePath(treeCode)).data) &&
+             get(treePath(treeCode)).data.ownerUid == request.auth.uid;
+    }
+
+    // Verify that `private/lastAuth` matches expected action, target, and batch timestamp (legacy)
     function isMatchingLastAuth(authData, expectedAction, expectedTarget) {
       return authData.action == expectedAction &&
              authData.target == expectedTarget &&
@@ -164,14 +214,14 @@ service cloud.firestore {
              isValidSha256Hex(authData.tokenHash);
     }
 
-    // Verify an atomic owner-authorized writeBatch via `private/lastAuth`
+    // Verify an atomic legacy owner-authorized writeBatch via `private/lastAuth`
     function isAuthorizedOwnerAction(treeCode, expectedAction, expectedTarget) {
       let authDocPath = lastAuthPath(treeCode);
       return existsAfter(authDocPath) &&
              isMatchingLastAuth(getAfter(authDocPath).data, expectedAction, expectedTarget);
     }
 
-    // Verify tree creation is atomically paired with `private/lastAuth` and `ownerTokens/{tokenHash}`
+    // Verify legacy tree creation is atomically paired with `private/lastAuth` and `ownerTokens/{tokenHash}`
     function isValidTreeCreationAuth(treeCode, authData) {
       return isMatchingLastAuth(authData, 'create_tree', treeCode) &&
              existsAfter(ownerTokenPath(treeCode, authData.tokenHash));
@@ -183,11 +233,13 @@ service cloud.firestore {
              isValidTreeCreationAuth(treeCode, getAfter(authDocPath).data);
     }
 
-    // Check if giftMessages for a tree are unlocked:
-    //   - On/after 2026-12-25T00:00:00Z (UTC midnight — short-circuited first to avoid extra get() on Christmas)
-    //   - OR while the owner has toggled `ownerUnlocked == true` on the parent tree document
-    function isTreeUnlocked(treeCode) {
+    // Check if giftMessages for a tree are readable:
+    //   1. On/after 2026-12-25T00:00:00Z (UTC midnight — short-circuited first for 0 extra reads on Christmas)
+    //   2. Authenticated owner of an Auth tree (private preview before Dec 25 without unlocking for strangers)
+    //   3. While `ownerUnlocked == true` on the parent tree document (explicit early unlock / legacy trees)
+    function canReadGiftMessage(treeCode) {
       return request.time >= timestamp.date(2026, 12, 25) ||
+             isTreeOwnerByAuth(treeCode) ||
              (exists(treePath(treeCode)) &&
               get(treePath(treeCode)).data.ownerUnlocked == true);
     }
@@ -196,19 +248,8 @@ service cloud.firestore {
     // Domain Validators (Called on BOTH create and update)
     // ===============================================================
 
-    function isValidTree(data, treeCode) {
+    function isValidTreeBaseFields(data, treeCode) {
       return isValidTreeCode(treeCode) &&
-             hasExactFields(data, [
-               'publicCode',
-               'displayName',
-               'treeStyle',
-               'lightScheme',
-               'ornamentStyle',
-               'ornamentCount',
-               'topper',
-               'ownerUnlocked',
-               'createdAt'
-             ]) &&
              data.publicCode is string &&
              data.publicCode == treeCode &&
              isValidNonBlankString(data.displayName, 1, 40) &&
@@ -225,6 +266,55 @@ service cloud.firestore {
              data.topper in ['gold-star', 'silver-star', 'red-bow', 'glowing-angel'] &&
              data.ownerUnlocked is bool &&
              data.createdAt is timestamp;
+    }
+
+    // Legacy tree schema: exact 9 fields (no `ownerUid`)
+    function isValidLegacyTree(data, treeCode) {
+      return hasExactFields(data, [
+               'publicCode',
+               'displayName',
+               'treeStyle',
+               'lightScheme',
+               'ornamentStyle',
+               'ornamentCount',
+               'topper',
+               'ownerUnlocked',
+               'createdAt'
+             ]) &&
+             isValidTreeBaseFields(data, treeCode);
+    }
+
+    // Auth tree schema: exact 10 fields (9 base fields + immutable `ownerUid`; NO email)
+    function isValidAuthTree(data, treeCode) {
+      return hasExactFields(data, [
+               'publicCode',
+               'displayName',
+               'treeStyle',
+               'lightScheme',
+               'ornamentStyle',
+               'ornamentCount',
+               'topper',
+               'ownerUnlocked',
+               'createdAt',
+               'ownerUid'
+             ]) &&
+             isValidTreeBaseFields(data, treeCode) &&
+             isValidNonBlankString(data.ownerUid, 1, 128);
+    }
+
+    function isValidTree(data, treeCode) {
+      return isValidAuthTree(data, treeCode) || isValidLegacyTree(data, treeCode);
+    }
+
+    // Private per-user tree index entry (`users/{uid}/trees/{treeCode}`): exact 3 fields
+    function isValidUserTreeIndex(data, treeCode) {
+      return isValidTreeCode(treeCode) &&
+             hasExactFields(data, ['publicCode', 'displayName', 'createdAt']) &&
+             data.publicCode is string &&
+             data.publicCode == treeCode &&
+             isValidNonBlankString(data.displayName, 1, 40) &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
     }
 
     function isValidOwnerToken(data) {
@@ -286,20 +376,28 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // 1. Public Tree Metadata
+    // 1. Public Tree Metadata (Dual Ownership: Firebase Auth + Legacy Two-Code)
     match /trees/{treeCode} {
       // Single-document lookup by Public Share Code only; prevent scraping/enumeration
       allow get: if isValidTreeCode(treeCode);
       allow list: if false;
 
-      // Anyone can create a new tree if it does not yet exist, with ownerUnlocked == false,
-      // atomically accompanied by `private/lastAuth` ('create_tree') and `ownerTokens/{tokenHash}`
+      // Create either:
+      //   - New Auth tree (10 fields, `ownerUid == request.auth.uid`, no `lastAuth`/`ownerTokens` needed)
+      //   - Legacy tree (9 fields, atomically paired with `private/lastAuth` + `ownerTokens/{tokenHash}`)
       allow create: if isValidTree(request.resource.data, treeCode) &&
                        request.resource.data.ownerUnlocked == false &&
                        request.resource.data.createdAt == request.time &&
-                       hasAtomicOwnerToken(treeCode);
+                       (
+                         (isValidAuthTree(request.resource.data, treeCode) &&
+                          uidUnchanged())
+                         ||
+                         (isValidLegacyTree(request.resource.data, treeCode) &&
+                          hasAtomicOwnerToken(treeCode))
+                       );
 
-      // Owner-only update via atomic `private/lastAuth` proof; ONLY `ownerUnlocked` may change
+      // Owner-only update: ONLY `ownerUnlocked` (bool) may change; ALL other fields
+      // (including `ownerUid` presence/value) are strictly immutable.
       allow update: if isValidTree(request.resource.data, treeCode) &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUnlocked']) &&
                        areImmutableFieldsUnchanged([
@@ -310,24 +408,36 @@ service cloud.firestore {
                          'ornamentStyle',
                          'ornamentCount',
                          'topper',
-                         'createdAt'
+                         'createdAt',
+                         'ownerUid'
                        ]) &&
-                       isAuthorizedOwnerAction(treeCode, 'toggle_unlock', treeCode);
+                       uidNotModified() &&
+                       (
+                         (isAuthenticated() &&
+                          ('ownerUid' in resource.data) &&
+                          resource.data.ownerUid == request.auth.uid &&
+                          isValidAuthTree(request.resource.data, treeCode))
+                         ||
+                         (!('ownerUid' in resource.data) &&
+                          isValidLegacyTree(request.resource.data, treeCode) &&
+                          isAuthorizedOwnerAction(treeCode, 'toggle_unlock', treeCode))
+                       );
 
       allow delete: if false;
 
-      // 2. Private Owner Verification Sentinel (hashed token existence check)
+      // 2. Legacy Private Owner Verification Sentinel (hashed token existence check)
       match /ownerTokens/{tokenHash} {
-        // Owner verifies entered Owner Access Code by hashing and checking existence; no enumeration
+        // Legacy owner verifies entered Owner Access Code by hashing and checking existence; no enumeration
         allow get: if isValidTreeCode(treeCode) && isValidSha256Hex(tokenHash);
         allow list: if false;
 
-        // Created ONLY once, atomically during parent tree creation, matching `private/lastAuth.tokenHash`
+        // Created ONLY once, atomically during legacy (non-Auth) parent tree creation
         allow create: if isValidTreeCode(treeCode) &&
                          isValidSha256Hex(tokenHash) &&
                          isValidOwnerToken(request.resource.data) &&
                          !exists(treePath(treeCode)) &&
                          existsAfter(treePath(treeCode)) &&
+                         !('ownerUid' in getAfter(treePath(treeCode)).data) &&
                          isAuthorizedOwnerAction(treeCode, 'create_tree', treeCode) &&
                          getAfter(lastAuthPath(treeCode)).data.tokenHash == tokenHash;
 
@@ -335,41 +445,45 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // 4. Write-Only Owner Action Proof Document (used inside atomic owner writeBatch)
+      // 3. Legacy Write-Only Owner Action Proof Document (used inside atomic legacy owner writeBatch)
       match /private/lastAuth {
         // NEVER readable by anyone so `tokenHash` can never be leaked
         allow read: if false;
 
-        // Allowed either during atomic tree creation OR on an existing tree with a valid ownerToken
+        // Allowed either during atomic legacy tree creation OR on an existing legacy tree with a valid ownerToken
         allow create: if isValidTreeCode(treeCode) &&
                          isValidLastAuth(request.resource.data, treeCode) &&
                          (
                            (request.resource.data.action == 'create_tree' &&
                             !exists(treePath(treeCode)) &&
                             existsAfter(treePath(treeCode)) &&
+                            !('ownerUid' in getAfter(treePath(treeCode)).data) &&
                             existsAfter(ownerTokenPath(treeCode, request.resource.data.tokenHash)))
                            ||
                            (request.resource.data.action in ['toggle_unlock', 'delete_gift'] &&
                             exists(treePath(treeCode)) &&
+                            !('ownerUid' in get(treePath(treeCode)).data) &&
                             exists(ownerTokenPath(treeCode, request.resource.data.tokenHash)))
                          );
 
-        // Owner updates `lastAuth` inside atomic `toggle_unlock` or `delete_gift` batches
+        // Legacy owner updates `lastAuth` inside atomic `toggle_unlock` or `delete_gift` batches
         allow update: if isValidTreeCode(treeCode) &&
                          isValidLastAuth(request.resource.data, treeCode) &&
                          request.resource.data.action in ['toggle_unlock', 'delete_gift'] &&
                          exists(treePath(treeCode)) &&
+                         !('ownerUid' in get(treePath(treeCode)).data) &&
                          exists(ownerTokenPath(treeCode, request.resource.data.tokenHash));
 
         allow delete: if false;
       }
 
-      // 5. Public Wrapped Gift Appearance (always visible under the tree for existing trees)
+      // 4. Public Wrapped Gift Appearance (always visible under the tree for existing trees)
       match /gifts/{giftId} {
         // Supports both single-doc `get` and real-time `onSnapshot` / `list` queries on gifts
         allow read: if isValidTreeCode(treeCode) && exists(treePath(treeCode));
 
-        // Anyone may drop a gift on an existing tree, atomically paired with `giftMessages/{giftId}`
+        // Anyone (authenticated or unauthenticated visitor) may drop a gift on an existing tree,
+        // atomically paired with `giftMessages/{giftId}`
         allow create: if isValidTreeCode(treeCode) &&
                          isValidGiftId(giftId) &&
                          isValidGift(request.resource.data) &&
@@ -379,17 +493,22 @@ service cloud.firestore {
 
         allow update: if false;
 
-        // Owner-only deletion via atomic `private/lastAuth` proof; must delete paired giftMessage too
+        // Owner-only deletion (Auth owner 2-op batch OR legacy owner 3-op batch with `lastAuth`);
+        // must atomically delete paired `giftMessages/{giftId}` too
         allow delete: if isValidTreeCode(treeCode) &&
                          isValidGiftId(giftId) &&
-                         isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId) &&
-                         !existsAfter(giftMessagePath(treeCode, giftId));
+                         !existsAfter(giftMessagePath(treeCode, giftId)) &&
+                         (
+                           isTreeOwnerByAuth(treeCode) ||
+                           isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId)
+                         );
       }
 
-      // 6. Time-Locked Secret Gift Message (paired 1:1 with `gifts/{giftId}`)
+      // 5. Time-Locked Secret Gift Message (paired 1:1 with `gifts/{giftId}`)
       match /giftMessages/{giftId} {
-        // Readable ONLY on/after 2026-12-25T00:00:00Z (UTC) OR while `ownerUnlocked == true`
-        allow read: if isValidTreeCode(treeCode) && isTreeUnlocked(treeCode);
+        // Readable ONLY on/after 2026-12-25T00:00:00Z (UTC), OR by the Auth tree owner,
+        // OR while `ownerUnlocked == true` on the parent tree
+        allow read: if isValidTreeCode(treeCode) && canReadGiftMessage(treeCode);
 
         // Created atomically in the exact same writeBatch as `gifts/{giftId}`
         allow create: if isValidTreeCode(treeCode) &&
@@ -401,25 +520,53 @@ service cloud.firestore {
 
         allow update: if false;
 
-        // Owner-only deletion via atomic `private/lastAuth` proof; must delete paired gift too
+        // Owner-only deletion (Auth owner 2-op batch OR legacy owner 3-op batch with `lastAuth`);
+        // must atomically delete paired `gifts/{giftId}` too
         allow delete: if isValidTreeCode(treeCode) &&
                          isValidGiftId(giftId) &&
-                         isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId) &&
-                         !existsAfter(giftPath(treeCode, giftId));
+                         !existsAfter(giftPath(treeCode, giftId)) &&
+                         (
+                           isTreeOwnerByAuth(treeCode) ||
+                           isAuthorizedOwnerAction(treeCode, 'delete_gift', giftId)
+                         );
       }
     }
 
-    // 3. Optional Global Owner-Code Lookup (resolves Owner Code -> Public Share Code)
+    // 6. Private Per-User Tree Index (enables "Sign in to open my tree" on any device)
+    match /users/{uid} {
+      // Parent user document is unused; keep email/PII exclusively in Firebase Auth
+      allow read, write: if false;
+
+      match /trees/{treeCode} {
+        // Supports both `get` and `list` (e.g. `orderBy('createdAt', 'desc')`) strictly for the signed-in owner
+        allow read: if isOwner(uid);
+
+        // Created by the signed-in owner (typically in the same writeBatch as `trees/{treeCode}`)
+        // and verified against the parent Auth tree's `ownerUid`
+        allow create: if isOwner(uid) &&
+                         isValidTreeCode(treeCode) &&
+                         isValidUserTreeIndex(request.resource.data, treeCode) &&
+                         existsAfter(treePath(treeCode)) &&
+                         ('ownerUid' in getAfter(treePath(treeCode)).data) &&
+                         getAfter(treePath(treeCode)).data.ownerUid == uid;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // 7. Legacy Global Owner-Code Lookup (resolves Owner Code -> Public Share Code)
     match /ownerLookup/{globalHash} {
       // Lookup by hashed Owner Access Code only; prevent enumeration
       allow get: if isValidSha256Hex(globalHash);
       allow list: if false;
 
-      // Created atomically inside the same writeBatch as the referenced tree
+      // Created atomically inside the same writeBatch as the referenced legacy tree
       allow create: if isValidSha256Hex(globalHash) &&
                        isValidOwnerLookup(request.resource.data) &&
                        !exists(treePath(request.resource.data.publicCode)) &&
-                       existsAfter(treePath(request.resource.data.publicCode));
+                       existsAfter(treePath(request.resource.data.publicCode)) &&
+                       !('ownerUid' in getAfter(treePath(request.resource.data.publicCode)).data);
 
       allow update: if false;
       allow delete: if false;
